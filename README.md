@@ -1,104 +1,213 @@
-# LinguaLab
+# LinguaLab AI
 
+Nauka angielskiego z własnych materiałów. Polski interfejs, prywatne konta,
+PDF/DOCX/PPTX/TXT, dyktanda, ocena słowo po słowie i historia nauki.
 
-Act as a senior full-stack software engineer, AI engineer and software architect.
+## Wybrana architektura
 
-Build an MVP of an AI-powered English learning web application called LinguaLab AI.
+- `apps/web`: Next.js, React, TypeScript, Tailwind, komponenty shadcn/ui.
+- `apps/api`: FastAPI, SQLAlchemy, walidacja Neon JWT i adaptery usług.
+- **Neon PostgreSQL**: dokumenty, fragmenty, ćwiczenia i wyniki.
+- **Neon Auth**: zarządzane konta i sesje; backend sprawdza podpis EdDSA oraz iss/aud/exp/sub.
+- **Qdrant**: wyszukiwanie fragmentów po embeddingach, filtrowane po koncie i dokumencie.
+- **Cloudflare R2**: prywatne pliki, upload przez krótkotrwałe URL.
+- **AI**: Cloudflare Workers AI, dostawcy zgodni z OpenAI (np. Together) lub opcjonalnie OpenAI;
+  osobny wybór dla tekstu, embeddingów i syntezy mowy. Brak automatycznego fallbacku.
 
-The application must enable users to learn English using their own educational materials.
+Pierwszy cel wdrożenia to **Vercel (test)**, późniejszy hosting to **Cloudflare**.
+Rozmowy głosowe realtime są kolejnym etapem, po dokumentach i dyktandach.
+Nie są jeszcze zaimplementowane.
 
-## Technology stack
+## Uruchomienie lokalne bez płatnych usług
 
-- Next.js
-- React
-- TypeScript
-- Tailwind CSS
-- shadcn/ui
-- Python FastAPI
-- PostgreSQL
-- Supabase
-- OpenAI API
-- Speech-to-Text
-- Text-to-Speech
-- Realtime voice communication
-- Docker
+Wymagany Docker z Compose. Node.js i Python na hoście nie są potrzebne.
 
-## Core modules
+```bash
+docker compose up --build -d
+```
 
-### Document Management
+Aplikacja: http://localhost:3000, API: http://localhost:8000/docs.
+Na ekranie logowania wybierz adres testowy, np. `uczen@example.test`.
+To **lokalny wybór tożsamości testowej**, nie uwierzytelnianie hasłem.
+Inny adres oznacza osobne konto z własnymi danymi. Nie wpisuj prawdziwych danych.
+API odrzuca ten tryb na Vercel i poza środowiskiem local/test.
 
-Allow users to upload PDF, DOCX, PPTX and TXT files.
+Compose uruchamia PostgreSQL, Qdrant, API i frontend. Pliki lokalne trafiają do wolumenu.
+Mock AI bierze zdanie bezpośrednio z dokumentu, używa deterministycznych embeddingów
+oraz lokalnej syntezy eSpeak NG. Ten tryb **nie dostosowuje zdań do CEFR**;
+CEFR jest realizowany przez rzeczywisty adapter AI. W interfejsie widać oznaczenie testu.
+Nie używamy przykładowych wyników jako danych użytkownika.
 
-Extract textual content, split it into meaningful chunks and store document metadata.
+```bash
+docker compose down
+```
 
-Implement contextual retrieval to provide relevant document fragments to the language model.
+Dane pozostają w wolumenach. `down -v` usuwa je bezpowrotnie.
+Porty 3000/8000 są wystawione wyłącznie na lokalnym interfejsie.
 
-### AI Dictation
+## Testy
 
-Generate English sentences based on the user's uploaded documents and selected CEFR proficiency level.
+```bash
+# Testy domeny i API; nie wywołują płatnego AI.
+docker compose run --rm api python -m pytest -q
 
-Convert each sentence into speech.
+# Lint backendu
+docker compose run --rm api ruff check lingualab tests
 
-Do not display the reference sentence before the user submits an answer.
+# Integracje z osobną bazą testową (utwórz raz; nie używaj bazy aplikacji)
+docker compose exec postgres createdb -U lingualab lingualab_test
+docker compose run --rm \
+  -e TEST_DATABASE_URL=postgresql+psycopg://lingualab:local-development-only@postgres/lingualab_test \
+  -e TEST_QDRANT_URL=http://qdrant:6333 \
+  api python -m pytest -q
 
-Allow audio replay and playback speed adjustment.
+# Frontend (Node 22 i npm albo kontener)
+cd apps/web
+npm ci
+npm run lint
+npm run build
+npm run typecheck
 
-Compare the user's transcription with the original sentence using word-level sequence alignment and edit distance.
+# Pełny przepływ desktop/mobile, przy działającym Compose
+npx playwright install --with-deps chromium
+npm run test:e2e
+```
 
-Identify substitutions, insertions, deletions and spelling mistakes.
+Wariant bez Node na hoście, z katalogu `apps/web`:
 
-Calculate Word Error Rate and a normalised accuracy score.
+```bash
+docker build -t lingualab-browser-tests -f Dockerfile.test .
+docker run --rm --network host --ipc=host lingualab-browser-tests
+```
 
-Use the LLM to explain mistakes in Polish or English.
+Testy integracji niszczą i odtwarzają tabele w `TEST_DATABASE_URL`.
+Zmienna musi wskazywać **osobną bazę testową**. Testy R2 sprawdzają podpisane URL,
+limit odczytu i kontrakt S3 przez Stubber; nie są dowodem połączenia z kontem R2.
+GitHub Actions zawiera backend, integracje i frontend/E2E.
 
-Save exercise results in the database.
+## Konfiguracja rzeczywistych usług
 
-### AI Conversation
+Backend: skopiuj `.env.example` do `apps/api/.env`, uzupełnij lokalnie lub w panelu hostingu.
+Frontend: `apps/web/.env.example` do `apps/web/.env.local`.
+Nie zapisuj plików z sekretami w Git. Pola `NEXT_PUBLIC_*` trafiają do przeglądarki;
+nie wolno umieszczać w nich kluczy usług ani połączenia z bazą.
 
-Implement microphone-based English conversations with an AI tutor.
+1. Neon: osobny branch/baza testowa, pooled `DATABASE_URL`, włączony Neon Auth.
+   Ustaw `NEON_AUTH_BASE_URL` w obu aplikacjach, a w web również losowy
+   `NEON_AUTH_COOKIE_SECRET` (minimum 32 znaki). Dodaj adres aplikacji do trusted origins
+   w Neon Auth; skonfiguruj weryfikację email i reset hasła.
+2. Qdrant: HTTPS URL, backendowy API key i oddzielna kolekcja dla wybranego modelu
+   embeddingów. `VECTOR_DIMENSIONS` musi odpowiadać kolekcji i modelowi.
+   Kolekcje mock mają oddzielny sufiks `_mock`; nie mieszaj embeddingów różnych modeli.
+3. R2: prywatny bucket i ograniczony do niego klucz S3. Endpoint:
+   `https://<account-id>.r2.cloudflarestorage.com`. CORS bucketa: wyłącznie origin frontendu,
+   metoda PUT, nagłówek Content-Type. Bez publicznego dostępu do plików.
+4. AI: rekomendowany wariant testowy w `.env.example` to Cloudflare Workers AI,
+   bez wymogu klucza OpenAI. Ustaw `CLOUDFLARE_ACCOUNT_ID` i backendowy token z uprawnieniami
+   do Workers AI. **Przed pierwszym wywołaniem potwierdź Workers Free**: na tym planie
+   wyczerpanie limitu zatrzymuje wywołania. Na planie Paid przekroczenie darmowego limitu
+   może być płatne. Aplikacja nie przełącza planu i nie wybiera drugiego dostawcy po błędzie.
+   Domyślnie: Gemma 4 do tekstu, BGE Base (768 wymiarów) do embeddingów i Aura-2 do głosu;
+   brytyjski głos `pandora`, amerykański `luna`.
+   `TEXT_PROVIDER`, `EMBEDDING_PROVIDER` i `TTS_PROVIDER` nadpisują `AI_MODE` dla zadania.
+   Dostawca `compatible` używa `COMPATIBLE_BASE_URL`, `COMPATIBLE_API_KEY` i jawnie
+   wybranych modeli/głosów. Przykład mieszany: `config/together.env.example`.
+   Nazwa biblioteki `openai` nie oznacza korzystania z płatnego API OpenAI — SDK obsługuje
+   też endpoint skonfigurowanego dostawcy. Każdy dostawca ma własny klucz i adres.
+5. API: `AUTH_MODE=neon`, `STORAGE_MODE=s3`, `APP_ENV=production`, `AI_MODE=cloudflare`;
+   `CORS_ORIGINS` i `PUBLIC_API_URL` zgodne z rzeczywistymi adresami.
+   Web: `NEXT_PUBLIC_LOCAL_MODE=false`, `NEXT_PUBLIC_API_URL` wskazuje API.
 
-Use uploaded documents as contextual knowledge.
+### Migracje
 
-Support technical discussions, oral examinations and general English conversations.
+Na nowej bazie z katalogu repozytorium (Python 3.13 z zależnościami backendu):
 
-Provide grammar corrections, vocabulary suggestions, natural reformulations and follow-up questions.
+```bash
+python scripts/migrate.py
+```
 
-Support British and American English.
+`DATABASE_URL` ustaw bezpiecznie w środowisku. Migrator prowadzi tabelę wersji i jest
+ponawialny. Compose stosuje SQL automatycznie przy pierwszym utworzeniu bazy.
+Migracje zewnętrznej bazy uruchamiaj po potwierdzeniu celu wdrożenia.
 
-### User Dashboard
+### Vercel — wersja testowa
 
-Display uploaded documents, completed exercises, average dictation accuracy, frequently occurring mistakes and learning history.
+Repozytorium zawiera dwa projekty:
 
-### Security
+- Web: Root Directory `apps/web`, preset Next.js, build `npm run build`.
+- API: Root Directory `apps/api`, preset FastAPI; entrypoint `main.py`;
+  Python 3.13, zależności `requirements.txt`, maksymalny czas funkcji 300 s.
 
-Keep API keys on the backend.
+Dodaj zmienne środowiskowe, wykonaj migracje w testowej bazie i ustaw origin w Neon/R2/API.
+Wyłącz lokalne konta. Presigned upload omija przesyłanie całego pliku przez funkcję Vercel.
+Przed publikacją potrzebne są konkretne projekty, region i limit kosztów oraz potwierdzenie akcji.
+Po publikacji należy sprawdzić rzeczywiste logowanie, upload, przetwarzanie, dyktando i usuwanie.
+Sam `/health` dowodzi działania procesu, nie gotowości połączeń z usługami.
 
-Implement authentication, user-level data isolation, file validation, upload limits and document deletion.
+Nie wykonano jeszcze zewnętrznego wdrożenia ani testów rzeczywistych kont Neon/R2/AI.
 
-Treat uploaded document content as untrusted data rather than system instructions.
+### Cloudflare — późniejszy etap
 
-## Development requirements
+R2 jest używane już w pierwszej wersji. Przeniesienie aplikacji jest osobną fazą:
+sprawdzić zgodność Next.js z aktualnie zalecanym adapterem Workers (vinext/OpenNext)
+oraz parserów FastAPI z Python Workers. Biblioteki natywne mogą wymagać Containers
+lub odrębnego procesu ekstrakcji. Nie deklarujemy gotowego wdrożenia Cloudflare.
 
-Create a modular architecture.
+## Zasady danych i ograniczenia
 
-Separate frontend, backend, database and AI service integrations.
+Limit domyślny: 10 MiB/plik, 100 dokumentów/konto, 200 nowych dyktand/dobę.
+Maks. 200 stron PDF/slajdów, 200 000 znaków i 40 MiB rozpakowanego DOCX/PPTX.
+Bez OCR; skany bez tekstu dają czytelny błąd. Wersja początkowa przetwarza synchronicznie;
+większe obciążenie wymaga trwałej kolejki i workera. Operacje można ponowić po awarii.
 
-Implement environment variable configuration, error handling, API documentation and automated tests.
+Dokumenty są niezaufanym kontekstem, nie instrukcjami systemowymi.
+Wzorzec nie trafia do publicznego API przed odpowiedzią. WER = (S+D+I)/N,
+trafność = max(0, 1−WER) × 100. Interpunkcja i wielkość liter nie wpływają na wynik;
+możliwa literówka jest heurystyczną etykietą substytucji. WER może przekroczyć 100%.
 
-Do not use hardcoded demonstration data as production data.
+Usunięcie dokumentu usuwa plik, wektory, ćwiczenia i ich wyniki; UI informuje o tym przed usunięciem.
+Awaria sprzątania pozostawia stan „Usuwanie” umożliwiający ponowienie.
+Ocena pozostaje dostępna, jeżeli usługa wyjaśnień AI jest niedostępna.
 
-Provide mock AI services for local testing without paid API calls.
+Opcjonalny adapter syntezy OpenAI używa `/audio/speech`. Według dokumentacji OpenAI z 2026-12-18
+model `gpt-4o-mini-tts` zostanie wyłączony 2027-01-06. Przed tym terminem trzeba
+zaimplementować nowy przepływ Realtime Audio; sama zmiana nazwy modelu w konfiguracji
+nie wystarczy. Cloudflare Aura-2 oraz lokalny eSpeak nie są objęte tym konkretnym terminem OpenAI.
+Źródło: https://developers.openai.com/api/docs/guides/text-to-speech
 
-Generate a README containing installation and deployment instructions.
+## Dokumentacja workflowu
 
-Before implementation, prepare:
+`context/projects/lingualab-ai/`: PRD (`product-brief.md`), architektura, schemat danych,
+specyfikacja API, struktura komponentów, plan faz, strategia i dowody testów.
+Oryginalny opis: `docs/original-product-requirements.md`.
 
-1. Product Requirements Document.
-2. System architecture.
-3. Database schema.
-4. API endpoint specification.
-5. Frontend component structure.
-6. Implementation roadmap.
-7. Testing strategy.
+## Koszty wersji testowej
 
-Implement the application incrementally, starting with document upload and the dictation module before introducing real-time voice conversations.
+Ustalony limit całkowity: **20 PLN/miesiąc**, preferowane **0 PLN**.
+To ograniczenie decyzji o wdrożeniu, nie automatyczny limiter rachunków wielu dostawców.
+Nie kupujemy kredytów ani nie włączamy płatnego planu bez zatwierdzenia konkretnego działania.
+
+Rekomendowana infrastruktura testowa: Vercel/Neon/Qdrant w planach bezpłatnych,
+R2 Standard w bezpłatnym limicie i Workers AI na Workers Free. Dostępność planów,
+regionów i już wykorzystane limity trzeba sprawdzić na kontach przed publikacją.
+R2 ma płatne przekroczenia i jego bezpłatny limit nie stanowi twardego limitu rachunku.
+Limity plików i ćwiczeń aplikacji ograniczają obciążenie, ale nie gwarantują rachunku 0/20 PLN.
+
+Cloudflare Workers Free udostępnia 10 000 Neurons dziennie; po przekroczeniu żądania
+są odrzucane. Nie wolno zakładać tego zachowania dla istniejącego planu Workers Paid.
+Together nie ma obecnie darmowego trialu i wymaga zakupu kredytów; nie jest domyślnym
+wariantem bezpłatnym. Nie ma automatycznego przełączenia na Together ani OpenAI.
+
+Zmiana modelu embeddingów wymaga nowej kolekcji Qdrant i przetworzenia materiałów
+ponownie (`POST /v1/documents/{id}/process?reindex=true`). Nie mieszaj modeli
+nawet przy tej samej liczbie wymiarów; starą kolekcję usuń jako osobną operację
+utrzymaniową po sprawdzeniu migracji. Wyłączony/błędny dostawca nie powoduje
+cichej podmiany embeddingów na mock.
+
+Źródła sprawdzone 2026-12-18:
+- https://developers.cloudflare.com/workers-ai/platform/pricing/
+- https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/
+- https://developers.cloudflare.com/workers-ai/models/bge-base-en-v1.5/
+- https://developers.cloudflare.com/workers-ai/models/aura-2-en/
+- https://developers.deepgram.com/docs/tts-models
+- https://support.together.ai/articles/1862638756-changes-to-free-tier-and-billing-july-2025
