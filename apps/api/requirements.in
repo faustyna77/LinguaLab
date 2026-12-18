@@ -1,0 +1,15 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg[binary]
+pydantic-settings
+PyJWT[crypto]
+httpx
+boto3
+qdrant-client
+openai
+pypdf
+python-docx
+python-pptx
+pytest
+ruff
