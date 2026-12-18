@@ -1,0 +1,109 @@
+{
+  "skills": {
+    "faustyna-autopilot": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "8c3691b3766b6424ae594ee0d9126505d0202e3b7461d2e23c771274cc812c4a",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-autopilot/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-bootstrap": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "0c71130ee2d127f8e6009cf9bd4e905756c30ff43291fc7ed4296e477bd7c357",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-bootstrap/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-deploy": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "90f4981b6db3c34cb30594f1e75f553e69e07020b5cdcefd7dd0f9f378881e90",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-deploy/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-design": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "0c59597e633b583d32fffa10e51979341698cb9f59e83aa4cfe54e0792a59788",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-design/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-implement": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "8082fba67342d4cc59ef897f67b379ab64d40405c5af46f485496d54723cb47a",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-implement/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-interview": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "85347eca0ce9d5bd2818a53b36b98965f08f593f8f8998340d0afb2da174baed",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-interview/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-plan": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "2a112ef4f8d0e5465e59bd63d655c3b222284e9f53d2e08bda32c7e3b28e30ea",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-plan/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-research": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "35aa33fbcf3412b02e408711744931025a7acac72e2e5f3be13ee10e505ca7ee",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-research/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-shape": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "5b1fbb910429d32f4120bd3a678d662a589297b9e83550be8224f76ebfa58cb0",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-shape/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-stack": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "fed561a5b81520f0122df9145966e82ddb8174c70158fa58efa0ddef072e3451",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-stack/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-start": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "be74bf904a2bb29d830f05dabfc58667b9f7ffbde227353b5b1349afa3d0b4cd",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-start/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-verify": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "f95a5c9c44b179ff7f0fe28ec7026fd33ef93ecfaa308adfb7a8ff9f1a688180",
+      "installMode": "copy",
+      "skillPath": ".claude/skills/faustyna-verify/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    },
+    "faustyna-workflow": {
+      "commit": "4f85ea6a17d8e2fe13f102badc6623dc4314c132",
+      "computedHash": "3a67ca9dce015654893ce0bb34d8ee9c54537e49ef78cf9be7b598c14e3ea9f1",
+      "installMode": "copy",
+      "skillPath": ".agents/skills/faustyna-workflow/SKILL.md",
+      "source": "faustyna77/faustyna_workflow_v3",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
