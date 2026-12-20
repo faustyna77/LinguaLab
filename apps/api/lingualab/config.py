@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     max_documents: int = 100
     max_daily_dictations: int = 200
     max_daily_turns: int = 150
+    max_vocab_items: int = 1000
+    max_daily_vocab_items: int = 200
+    max_daily_translation_checks: int = 300
     max_turn_audio_bytes: int = 3 * 1024 * 1024
 
     def provider(self, task: str) -> str:

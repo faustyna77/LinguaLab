@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import session
 from .auth import identity
+from .common import owned, quota_lock
 from .models import Document, Chunk, Dictation, Attempt, Conversation, ConversationTurn, now
 from .extraction import suffix, extract
 from .storage import storage
@@ -85,24 +86,6 @@ def local_session(body: LocalLogin):
 def doc_view(doc: Document):
     return {"id": doc.id, "filename": doc.filename, "size_bytes": doc.size_bytes,
         "status": doc.status, "error": doc.error, "created_at": doc.created_at.isoformat()}
-
-
-def owned(db: Session, model, item_id: str, user: str, lock=False):
-    query = select(model).where(model.id == item_id, model.owner_id == user)
-    if lock:
-        query = query.with_for_update()
-    item = db.scalar(query)
-    if item is None:
-        raise HTTPException(404, "Nie znaleziono zasobu.")
-    return item
-
-
-def quota_lock(db: Session, user: str):
-    if db.bind.dialect.name == "postgresql":
-        # Serializes per-account quota checks across serverless instances.
-        from sqlalchemy import text
-        key = int.from_bytes(sha256(user.encode()).digest()[:8], signed=True)
-        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
 
 class UploadRequest(BaseModel):
@@ -298,6 +281,7 @@ def history(user: str = Depends(identity), db: Session = Depends(session)):
 
 @app.get("/v1/dashboard")
 def dashboard(user: str = Depends(identity), db: Session = Depends(session)):
+    from .vocab import counts as vocab_counts
     attempts = list(db.scalars(select(Attempt).where(Attempt.owner_id == user)))
     mistakes = Counter((op["expected"] or "+"+op["actual"]) for attempt in attempts
         for op in attempt.result["operations"] if op["type"] != "equal")
@@ -305,7 +289,7 @@ def dashboard(user: str = Depends(identity), db: Session = Depends(session)):
             Document.status != "deleting")), "exercises": len(attempts),
         "average_accuracy": round(sum(a.result["accuracy"] for a in attempts)/len(attempts), 2) if attempts else None,
         "frequent_mistakes": [{"word": word, "count": count} for word, count in mistakes.most_common(8)],
-        "ai_mode": settings().provider("text")}
+        "vocab": vocab_counts(db, user), "ai_mode": settings().provider("text")}
 
 
 MAX_TURNS_PER_CONVERSATION = 40
@@ -482,3 +466,9 @@ def turn_audio(conversation_id: str, position: int, user: str = Depends(identity
         text = turn.reply
     content, mime = ai().audio(text, conv.accent, conv.voice)
     return Response(content, media_type=mime)
+
+
+# Vocabulary routes live in their own module; imported last so shared helpers are already defined.
+from .vocab import router as vocab_router  # noqa: E402
+
+app.include_router(vocab_router)

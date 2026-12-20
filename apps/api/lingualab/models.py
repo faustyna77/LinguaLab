@@ -85,3 +85,22 @@ class ConversationTurn(Base):
     corrections: Mapped[list] = mapped_column(JSON)
     reply: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class VocabItem(Base):
+    __tablename__ = "vocab_items"
+    __table_args__ = (UniqueConstraint("owner_id", "term_key"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
+    document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    term: Mapped[str] = mapped_column(String(80))
+    term_key: Mapped[str] = mapped_column(String(80))
+    translation: Mapped[str] = mapped_column(String(160))
+    example: Mapped[str] = mapped_column(Text)
+    example_pl: Mapped[str] = mapped_column(Text)
+    box: Mapped[int] = mapped_column(Integer, default=0)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    correct_count: Mapped[int] = mapped_column(Integer, default=0)
+    wrong_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
