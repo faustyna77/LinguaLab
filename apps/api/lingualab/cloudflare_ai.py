@@ -10,6 +10,20 @@ class ProviderUnavailable(RuntimeError):
     pass
 
 
+# Curated Deepgram Aura-2 speakers served by Workers AI (id -> label, accent, gender, short description).
+VOICES = [
+    {"id": "pandora", "label": "Pandora", "accent": "gb", "gender": "female", "description": "spokojny, wyraźny"},
+    {"id": "draco", "label": "Draco", "accent": "gb", "gender": "male", "description": "ciepły, rzeczowy"},
+    {"id": "luna", "label": "Luna", "accent": "us", "gender": "female", "description": "młody, energiczny"},
+    {"id": "asteria", "label": "Asteria", "accent": "us", "gender": "female", "description": "pewny, wyrazisty"},
+    {"id": "thalia", "label": "Thalia", "accent": "us", "gender": "female", "description": "naturalny, rozmowny"},
+    {"id": "orion", "label": "Orion", "accent": "us", "gender": "male", "description": "spokojny, uprzejmy"},
+    {"id": "arcas", "label": "Arcas", "accent": "us", "gender": "male", "description": "naturalny, przyjazny"},
+    {"id": "apollo", "label": "Apollo", "accent": "us", "gender": "male", "description": "swobodny, pewny siebie"},
+]
+VOICE_IDS = {voice["id"]: voice for voice in VOICES}
+
+
 class CloudflareAI:
     def __init__(self, cfg: Settings, transport=None):
         self.cfg = cfg
@@ -76,8 +90,9 @@ class CloudflareAI:
             raise ProviderUnavailable("Dostawca AI nie zwrócił embeddingów.")
         return result["data"]
 
-    def audio(self, sentence: str, accent: str):
-        voice = self.cfg.cloudflare_voice_gb if accent == "gb" else self.cfg.cloudflare_voice_us
+    def audio(self, sentence: str, accent: str, voice: str | None = None):
+        if voice not in VOICE_IDS:
+            voice = self.cfg.cloudflare_voice_gb if accent == "gb" else self.cfg.cloudflare_voice_us
         return self.run(self.cfg.cloudflare_tts_model,
                         {"text": sentence, "speaker": voice, "encoding": "linear16", "container": "wav"}, audio=True)
 

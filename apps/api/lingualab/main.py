@@ -313,6 +313,7 @@ MAX_TURNS_PER_CONVERSATION = 40
 
 class NewConversation(BaseModel):
     document_id: str | None = None
+    voice: str | None = Field(default=None, max_length=32)
     level: Literal["A1", "A2", "B1", "B2", "C1", "C2"] = "B1"
     accent: Literal["gb", "us"] = "gb"
     language: Literal["pl", "en"] = "pl"
@@ -329,7 +330,7 @@ def turn_view(turn: ConversationTurn):
 
 def conversation_view(conv: Conversation, turns=None, filename=None):
     view = {"id": conv.id, "document_id": conv.document_id, "filename": filename, "level": conv.level,
-        "accent": conv.accent, "language": conv.language, "greeting": conv.greeting,
+        "accent": conv.accent, "language": conv.language, "greeting": conv.greeting, "voice": conv.voice,
         "created_at": conv.created_at.isoformat()}
     if turns is not None:
         view["turns"] = [turn_view(t) for t in turns]
@@ -375,9 +376,17 @@ def conversation_context(db: Session, user: str, conv: Conversation, utterance: 
         return ""
 
 
+@app.get("/v1/voices")
+def voices(user: str = Depends(identity)):
+    return {"provider": settings().provider("tts"), "voices": ai().voices()}
+
+
 @app.post("/v1/conversations", status_code=201)
 def new_conversation(body: NewConversation, user: str = Depends(identity), db: Session = Depends(session)):
     quota_lock(db, user)
+    available = {voice["id"]: voice for voice in ai().voices()}
+    if body.voice and (body.voice not in available or available[body.voice]["accent"] != body.accent):
+        raise HTTPException(422, "Wybrany głos nie pasuje do odmiany angielskiego.")
     filename = None
     if body.document_id:
         doc = owned(db, Document, body.document_id, user)
@@ -391,7 +400,7 @@ def new_conversation(body: NewConversation, user: str = Depends(identity), db: S
         raise HTTPException(429, "Osiągnięto dzienny limit rozmów.")
     greeting = ai().greeting(body.accent, body.level, filename or "")
     conv = Conversation(owner_id=user, document_id=body.document_id, accent=body.accent, language=body.language,
-        level=body.level, greeting=greeting)
+        level=body.level, greeting=greeting, voice=body.voice)
     db.add(conv)
     db.commit()
     return conversation_view(conv, [], filename)
@@ -471,5 +480,5 @@ def turn_audio(conversation_id: str, position: int, user: str = Depends(identity
         if turn is None:
             raise HTTPException(404, "Nie znaleziono zasobu.")
         text = turn.reply
-    content, mime = ai().audio(text, conv.accent)
+    content, mime = ai().audio(text, conv.accent, conv.voice)
     return Response(content, media_type=mime)

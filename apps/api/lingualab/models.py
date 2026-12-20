@@ -69,6 +69,7 @@ class Conversation(Base):
     language: Mapped[str] = mapped_column(String(2))
     level: Mapped[str] = mapped_column(String(2))
     greeting: Mapped[str] = mapped_column(Text)
+    voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

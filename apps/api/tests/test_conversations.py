@@ -202,3 +202,31 @@ def test_converse_drops_invented_corrections():
         {"original": "home", "better": "home", "explanation": "No change."}]})
     result = cloudflare(mixed, []).converse([], "I go home", "", "gb", "pl", "B1")
     assert [c["original"] for c in result["corrections"]] == ["go"]
+
+
+def test_voice_catalogue_and_selection(client):
+    auth = headers(client)
+    catalogue = client.get("/v1/voices", headers=auth).json()
+    voices = {v["id"]: v for v in catalogue["voices"]}
+    assert {"pandora", "luna"} <= set(voices) and all(v["accent"] in ("gb", "us") for v in voices.values())
+    assert client.get("/v1/voices").status_code == 401
+    chosen = start(client, auth, accent="us", voice="orion")
+    assert chosen["voice"] == "orion"
+    assert client.get(f"/v1/conversations/{chosen['id']}", headers=auth).json()["voice"] == "orion"
+    assert start(client, auth)["voice"] is None
+    # A British voice cannot be combined with American English, and unknown voices are refused.
+    assert client.post("/v1/conversations", headers=auth, json={"accent": "us", "voice": "pandora"}).status_code == 422
+    assert client.post("/v1/conversations", headers=auth, json={"accent": "gb", "voice": "nonexistent"}).status_code == 422
+    assert client.get(f"/v1/conversations/{chosen['id']}/turns/0/audio", headers=auth).status_code == 200
+
+
+def test_cloudflare_uses_selected_voice_and_falls_back_to_accent_default():
+    seen = []
+    def respond(request):
+        seen.append(json.loads(request.content)["speaker"])
+        return httpx.Response(200, headers={"Content-Type": "audio/wav"}, content=b"RIFF-audio")
+    adapter = AI(config(), cloudflare_transport=httpx.MockTransport(respond))
+    adapter.audio("Hello there", "us", "orion")
+    adapter.audio("Hello there", "gb", "not-a-real-voice")
+    adapter.audio("Hello there", "us")
+    assert seen == ["orion", "pandora", "luna"]
