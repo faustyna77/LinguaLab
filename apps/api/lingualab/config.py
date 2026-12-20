@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     compatible_tts_voice_us: str = ""
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
-    cloudflare_text_model: str = "@cf/google/gemma-4-26b-a4b-it"
+    cloudflare_text_model: str = "@cf/mistralai/mistral-small-3.1-24b-instruct"
     cloudflare_embedding_model: str = "@cf/baai/bge-base-en-v1.5"
     cloudflare_tts_model: str = "@cf/deepgram/aura-2-en"
     cloudflare_voice_gb: str = "pandora"
