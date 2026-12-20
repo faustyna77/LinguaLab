@@ -33,4 +33,4 @@ export type Material = { id: string; filename: string; size_bytes: number; statu
 export type Operation = { type: "equal" | "insertion" | "deletion" | "substitution"; expected: string; actual: string; spelling: boolean };
 export type Result = { id: string; dictation_id: string; filename: string; level: string; reference: string; answer: string;
   created_at: string; accuracy: number; wer: number; errors: number; operations: Operation[]; explanation: string };
-export type Dashboard = { documents: number; exercises: number; average_accuracy: number | null; frequent_mistakes: { word: string; count: number }[]; ai_mode: string };
+export type Dashboard = { documents: number; exercises: number; average_accuracy: number | null; frequent_mistakes: { word: string; count: number }[]; vocab?: { total: number; due: number; learned: number }; ai_mode: string };

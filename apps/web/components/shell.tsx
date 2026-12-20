@@ -1,11 +1,11 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpen, LayoutDashboard, Files, Headphones, MessageCircle, History, LogOut, ArrowUpRight, Sparkles } from "lucide-react";
+import { BookOpen, LayoutDashboard, Files, Headphones, MessageCircle, Languages, History, LogOut, ArrowUpRight, Sparkles } from "lucide-react";
 import { authClient, localMode } from "@/lib/auth";
 const items = [{ href: "/", label: "Pulpit", Icon: LayoutDashboard }, { href: "/materialy", label: "Materiały", Icon: Files },
   { href: "/dyktando", label: "Dyktando", Icon: Headphones },
-  { href: "/rozmowa", label: "Rozmowa", Icon: MessageCircle }, { href: "/historia", label: "Historia", Icon: History }];
+  { href: "/rozmowa", label: "Rozmowa", Icon: MessageCircle }, { href: "/slowka", label: "Słówka", Icon: Languages }, { href: "/historia", label: "Historia", Icon: History }];
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
