@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import session
 from .auth import identity
-from .models import Document, Chunk, Dictation, Attempt, now
+from .models import Document, Chunk, Dictation, Attempt, Conversation, ConversationTurn, now
 from .extraction import suffix, extract
 from .storage import storage
 from .vectors import vectors
@@ -306,3 +306,170 @@ def dashboard(user: str = Depends(identity), db: Session = Depends(session)):
         "average_accuracy": round(sum(a.result["accuracy"] for a in attempts)/len(attempts), 2) if attempts else None,
         "frequent_mistakes": [{"word": word, "count": count} for word, count in mistakes.most_common(8)],
         "ai_mode": settings().provider("text")}
+
+
+MAX_TURNS_PER_CONVERSATION = 40
+
+
+class NewConversation(BaseModel):
+    document_id: str | None = None
+    level: Literal["A1", "A2", "B1", "B2", "C1", "C2"] = "B1"
+    accent: Literal["gb", "us"] = "gb"
+    language: Literal["pl", "en"] = "pl"
+
+
+class TextTurn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+def turn_view(turn: ConversationTurn):
+    return {"position": turn.position, "transcript": turn.transcript, "corrected": turn.corrected,
+        "corrections": turn.corrections, "reply": turn.reply, "created_at": turn.created_at.isoformat()}
+
+
+def conversation_view(conv: Conversation, turns=None, filename=None):
+    view = {"id": conv.id, "document_id": conv.document_id, "filename": filename, "level": conv.level,
+        "accent": conv.accent, "language": conv.language, "greeting": conv.greeting,
+        "created_at": conv.created_at.isoformat()}
+    if turns is not None:
+        view["turns"] = [turn_view(t) for t in turns]
+    return view
+
+
+async def turn_input(request: Request):
+    """Reads either a typed message (JSON) or a recorded utterance (WAV), within the size limit."""
+    limit = settings().max_turn_audio_bytes
+    length = request.headers.get("content-length", "0")
+    if length.isdigit() and int(length) > limit:
+        raise HTTPException(413, "Nagranie jest zbyt długie. Nagraj krótszą wypowiedź.")
+    body = bytearray()
+    async for part in request.stream():
+        body.extend(part)
+        if len(body) > limit:
+            raise HTTPException(413, "Nagranie jest zbyt długie. Nagraj krótszą wypowiedź.")
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if kind == "application/json":
+        try:
+            return "text", TextTurn.model_validate_json(bytes(body)).text.strip()
+        except ValueError:
+            raise HTTPException(422, "Wpisz wiadomość (do 1000 znaków).") from None
+    if kind in ("audio/wav", "audio/x-wav", "audio/wave"):
+        data = bytes(body)
+        if len(data) < 1000 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+            raise HTTPException(422, "Nie udało się odczytać nagrania. Spróbuj nagrać ponownie.")
+        return "audio", data
+    raise HTTPException(415, "Nieobsługiwany format wiadomości.")
+
+
+def conversation_context(db: Session, user: str, conv: Conversation, utterance: str) -> str:
+    if not conv.document_id:
+        return ""
+    try:
+        embedding = ai().embed([utterance])[0]
+        ids = vectors().search(user, conv.document_id, embedding)
+        chunks = db.scalars(select(Chunk).where(Chunk.id.in_(ids), Chunk.document_id == conv.document_id)
+            .order_by(Chunk.position))
+        return "\n".join(c.content for c in chunks)[:2500]
+    except Exception as exc:
+        log.warning("Conversation context unavailable: %s", type(exc).__name__)
+        return ""
+
+
+@app.post("/v1/conversations", status_code=201)
+def new_conversation(body: NewConversation, user: str = Depends(identity), db: Session = Depends(session)):
+    quota_lock(db, user)
+    filename = None
+    if body.document_id:
+        doc = owned(db, Document, body.document_id, user)
+        if doc.status != "ready":
+            raise HTTPException(409, "Wybierz gotowy dokument.")
+        filename = doc.filename
+    since = now()-timedelta(days=1)
+    started = db.scalar(select(func.count()).select_from(Conversation).where(Conversation.owner_id == user,
+        Conversation.created_at >= since))
+    if started >= settings().max_daily_dictations:
+        raise HTTPException(429, "Osiągnięto dzienny limit rozmów.")
+    greeting = ai().greeting(body.accent, body.level, filename or "")
+    conv = Conversation(owner_id=user, document_id=body.document_id, accent=body.accent, language=body.language,
+        level=body.level, greeting=greeting)
+    db.add(conv)
+    db.commit()
+    return conversation_view(conv, [], filename)
+
+
+@app.get("/v1/conversations")
+def list_conversations(user: str = Depends(identity), db: Session = Depends(session)):
+    rows = db.execute(select(Conversation, func.count(ConversationTurn.id), Document.filename)
+        .outerjoin(ConversationTurn, ConversationTurn.conversation_id == Conversation.id)
+        .outerjoin(Document, Document.id == Conversation.document_id)
+        .where(Conversation.owner_id == user).group_by(Conversation.id, Document.filename)
+        .order_by(Conversation.created_at.desc()).limit(50))
+    return [{**conversation_view(c, None, f), "turn_count": n} for c, n, f in rows]
+
+
+def conversation_detail(db: Session, user: str, conversation_id: str):
+    conv = owned(db, Conversation, conversation_id, user)
+    turns = list(db.scalars(select(ConversationTurn).where(ConversationTurn.conversation_id == conv.id,
+        ConversationTurn.owner_id == user).order_by(ConversationTurn.position)))
+    filename = db.scalar(select(Document.filename).where(Document.id == conv.document_id)) if conv.document_id else None
+    return conv, turns, filename
+
+
+@app.get("/v1/conversations/{conversation_id}")
+def get_conversation(conversation_id: str, user: str = Depends(identity), db: Session = Depends(session)):
+    conv, turns, filename = conversation_detail(db, user, conversation_id)
+    return conversation_view(conv, turns, filename)
+
+
+@app.delete("/v1/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: str, user: str = Depends(identity), db: Session = Depends(session)):
+    conv = owned(db, Conversation, conversation_id, user)
+    db.execute(delete(ConversationTurn).where(ConversationTurn.conversation_id == conv.id))
+    db.delete(conv)
+    db.commit()
+    return Response(status_code=204)
+
+
+@app.post("/v1/conversations/{conversation_id}/turns", status_code=201)
+def new_turn(conversation_id: str, payload=Depends(turn_input), user: str = Depends(identity),
+        db: Session = Depends(session)):
+    kind, content = payload
+    quota_lock(db, user)
+    conv = owned(db, Conversation, conversation_id, user, lock=True)
+    count = db.scalar(select(func.count()).select_from(ConversationTurn).where(ConversationTurn.owner_id == user,
+        ConversationTurn.created_at >= now()-timedelta(days=1)))
+    if count >= settings().max_daily_turns:
+        raise HTTPException(429, "Osiągnięto dzienny limit wypowiedzi.")
+    previous = list(db.scalars(select(ConversationTurn).where(ConversationTurn.conversation_id == conv.id)
+        .order_by(ConversationTurn.position)))
+    if len(previous) >= MAX_TURNS_PER_CONVERSATION:
+        raise HTTPException(409, "Ta rozmowa jest już długa. Zacznij nową.")
+    utterance = ai().transcribe(content) if kind == "audio" else content
+    utterance = " ".join(utterance.split())[:1000]
+    if not utterance:
+        raise HTTPException(422, "Nie usłyszeliśmy wypowiedzi. Mów bliżej mikrofonu i spróbuj ponownie.")
+    history = [{"role": "tutor", "text": conv.greeting}]
+    for turn in previous:
+        history += [{"role": "student", "text": turn.transcript}, {"role": "tutor", "text": turn.reply}]
+    result = ai().converse(history, utterance, conversation_context(db, user, conv, utterance),
+        conv.accent, conv.language, conv.level)
+    turn = ConversationTurn(conversation_id=conv.id, owner_id=user, position=len(previous)+1, transcript=utterance,
+        corrected=result["corrected"], corrections=result["corrections"], reply=result["reply"])
+    db.add(turn)
+    db.commit()
+    return turn_view(turn)
+
+
+@app.get("/v1/conversations/{conversation_id}/turns/{position}/audio")
+def turn_audio(conversation_id: str, position: int, user: str = Depends(identity), db: Session = Depends(session)):
+    conv = owned(db, Conversation, conversation_id, user)
+    if position == 0:
+        text = conv.greeting
+    else:
+        turn = db.scalar(select(ConversationTurn).where(ConversationTurn.conversation_id == conv.id,
+            ConversationTurn.owner_id == user, ConversationTurn.position == position))
+        if turn is None:
+            raise HTTPException(404, "Nie znaleziono zasobu.")
+        text = turn.reply
+    content, mime = ai().audio(text, conv.accent)
+    return Response(content, media_type=mime)

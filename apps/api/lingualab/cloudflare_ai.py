@@ -1,4 +1,5 @@
 """Workers AI REST adapter. Never upgrades a plan or falls back to another provider."""
+import base64
 import json
 from urllib.parse import quote
 import httpx
@@ -72,3 +73,11 @@ class CloudflareAI:
         voice = self.cfg.cloudflare_voice_gb if accent == "gb" else self.cfg.cloudflare_voice_us
         return self.run(self.cfg.cloudflare_tts_model,
                         {"text": sentence, "speaker": voice, "encoding": "linear16", "container": "wav"}, audio=True)
+
+    def transcribe(self, audio: bytes) -> str:
+        result = self.run(self.cfg.cloudflare_stt_model,
+                          {"audio": base64.b64encode(audio).decode(), "language": "en", "task": "transcribe"})
+        text = result.get("text")
+        if not isinstance(text, str):
+            raise ProviderUnavailable("Dostawca AI nie zwrócił transkrypcji.")
+        return text.strip()

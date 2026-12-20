@@ -16,15 +16,18 @@ class Settings(BaseSettings):
     openai_text_model: str = "gpt-4.1-mini"
     openai_embedding_model: str = "text-embedding-3-small"
     openai_tts_model: str = "gpt-4o-mini-tts"
+    openai_stt_model: str = "gpt-4o-mini-transcribe"
     # Empty task overrides inherit AI_MODE; no automatic cross-provider fallback.
     text_provider: str = ""
     embedding_provider: str = ""
     tts_provider: str = ""
+    stt_provider: str = ""
     compatible_base_url: str = ""
     compatible_api_key: str = ""
     compatible_text_model: str = ""
     compatible_embedding_model: str = ""
     compatible_tts_model: str = ""
+    compatible_stt_model: str = ""
     compatible_tts_voice_gb: str = ""
     compatible_tts_voice_us: str = ""
     cloudflare_account_id: str = ""
@@ -32,6 +35,7 @@ class Settings(BaseSettings):
     cloudflare_text_model: str = "@cf/mistralai/mistral-small-3.1-24b-instruct"
     cloudflare_embedding_model: str = "@cf/baai/bge-base-en-v1.5"
     cloudflare_tts_model: str = "@cf/deepgram/aura-2-en"
+    cloudflare_stt_model: str = "@cf/openai/whisper-large-v3-turbo"
     cloudflare_voice_gb: str = "pandora"
     cloudflare_voice_us: str = "luna"
     vector_dimensions: int = 768
@@ -49,6 +53,8 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 10 * 1024 * 1024
     max_documents: int = 100
     max_daily_dictations: int = 200
+    max_daily_turns: int = 150
+    max_turn_audio_bytes: int = 3 * 1024 * 1024
 
     def provider(self, task: str) -> str:
         return getattr(self, f"{task}_provider") or self.ai_mode
@@ -67,7 +73,7 @@ class Settings(BaseSettings):
             raise ValueError("Lokalne pliki są dozwolone wyłącznie lokalnie")
         if self.auth_mode == "neon" and not self.neon_auth_base_url.startswith("https://"):
             raise ValueError("Skonfiguruj HTTPS NEON_AUTH_BASE_URL")
-        providers = {task: self.provider(task) for task in ("text", "embedding", "tts")}
+        providers = {task: self.provider(task) for task in ("text", "embedding", "tts", "stt")}
         if any(p not in ("mock", "openai", "cloudflare", "compatible") for p in providers.values()):
             raise ValueError("Nieznany dostawca AI dla zadania")
         if "openai" in providers.values() and not self.openai_api_key:
@@ -84,7 +90,8 @@ class Settings(BaseSettings):
             if not self.compatible_api_key:
                 raise ValueError("Skonfiguruj COMPATIBLE_API_KEY")
             for task, provider in providers.items():
-                if provider == "compatible" and not getattr(self, f"compatible_{task}_model"):
+                # Speech recognition is optional: a missing model only disables voice turns when they are used.
+                if task != "stt" and provider == "compatible" and not getattr(self, f"compatible_{task}_model"):
                     raise ValueError(f"Skonfiguruj COMPATIBLE_{task.upper()}_MODEL")
             if providers["tts"] == "compatible" and not (self.compatible_tts_voice_gb and self.compatible_tts_voice_us):
                 raise ValueError("Skonfiguruj oba głosy COMPATIBLE_TTS_VOICE_GB/US")
