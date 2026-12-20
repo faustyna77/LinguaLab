@@ -153,6 +153,20 @@ sprawdzić zgodność Next.js z aktualnie zalecanym adapterem Workers (vinext/Op
 oraz parserów FastAPI z Python Workers. Biblioteki natywne mogą wymagać Containers
 lub odrębnego procesu ekstrakcji. Nie deklarujemy gotowego wdrożenia Cloudflare.
 
+## Rozmowa z avatarem AI
+
+Strona `/rozmowa`: użytkownik nagrywa wypowiedź (albo pisze), avatar 2D odpowiada głosem, a pod każdą
+wypowiedzią pokazuje poprawioną wersję i krótkie wyjaśnienia (po polsku lub angielsku).
+
+- Tryb „na zmianę”: nagranie → rozpoznanie mowy (Whisper w Workers AI) → poprawki i odpowiedź tutora
+  (model tekstowy, wymuszony schemat JSON) → głos (TTS). Brak WebSocketów, więc działa na Vercel.
+- Przeglądarka konwertuje nagranie do WAV 16 kHz mono (maks. 60 s, 3 MB). Brak zgody na mikrofon nie
+  blokuje rozmowy: można pisać.
+- Opcjonalny materiał jako kontekst (wyszukiwanie fragmentów w Qdrant). Rozmowy są prywatne dla konta.
+- Konfiguracja: `STT_PROVIDER`, `CLOUDFLARE_STT_MODEL` (domyślnie `@cf/openai/whisper-large-v3-turbo`),
+  limity `MAX_DAILY_TURNS` i `MAX_TURN_AUDIO_BYTES`. Bez płatnego fallbacku.
+- Migracja `db/migrations/003_conversations.sql` musi zostać zastosowana przed wdrożeniem.
+
 ## Zasady danych i ograniczenia
 
 Limit domyślny: 10 MiB/plik, 100 dokumentów/konto, 200 nowych dyktand/dobę.
