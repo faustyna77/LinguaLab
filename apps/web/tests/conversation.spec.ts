@@ -48,3 +48,28 @@ test("rozmowa bez zgody na mikrofon nie blokuje pisania", async ({ page, context
   await page.getByRole("button", { name:"Wyślij" }).click();
   await expect(page.getByText("I like music very much")).toBeVisible({ timeout:30000 });
 });
+
+test("wybór wyglądu avatara i głosu jest zapamiętywany", async ({ page }) => {
+  await page.goto("/logowanie");
+  await page.getByLabel("Email", { exact:true }).fill(`wybor-${Date.now()}-${test.info().project.name}@example.test`);
+  await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
+  await page.getByRole("link", { name:"Rozmowa", exact:true }).click();
+  await expect(page.locator(".avatar-stage").getByRole("img", { name:/Avatar Ola/ })).toBeVisible();
+  await page.getByRole("radio", { name:/Zoe/ }).check({ force:true });
+  await expect(page.locator(".avatar-stage").getByRole("img", { name:/Avatar Zoe/ })).toBeVisible();
+  await expect(page.getByLabel("Głos avatara").locator("option")).toHaveCount(3);
+  await page.getByLabel("Głos avatara").selectOption("draco");
+  await page.getByLabel("Odmiana angielskiego").selectOption("us");
+  await expect(page.getByLabel("Głos avatara").locator("option", { hasText:"Draco" })).toHaveCount(0);
+  await page.getByLabel("Głos avatara").selectOption("orion");
+  await page.getByLabel("Odmiana angielskiego").selectOption("gb");
+  await expect(page.getByLabel("Głos avatara")).toHaveValue("draco");
+  await page.getByRole("button", { name:"Posłuchaj próbki głosu" }).click();
+  await page.getByRole("button", { name:"Rozpocznij rozmowę" }).click();
+  await expect(page.getByText("Hello! I am your English tutor.")).toBeVisible({ timeout:30000 });
+  await page.reload();
+  await expect(page.locator(".avatar-stage").getByRole("img", { name:/Avatar Zoe/ })).toBeVisible();
+  await expect(page.getByLabel("Głos avatara")).toHaveValue("draco");
+  const sample = await page.request.get("/voice-samples/draco.wav");
+  expect(sample.ok()).toBeTruthy();
+});

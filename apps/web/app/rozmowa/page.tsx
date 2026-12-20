@@ -1,18 +1,23 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Mic, Square, Send, Volume2, Trash2, MessageCircle, ArrowRight, Check, X } from "lucide-react";
+import { Mic, Square, Send, Volume2, Play, Trash2, MessageCircle, ArrowRight, Check, X } from "lucide-react";
 import { request, apiBase, useRemote, type Material } from "@/lib/api";
 import { accessToken } from "@/lib/auth";
 import { blobToWav } from "@/lib/wav";
-import { Avatar, type AvatarState } from "@/components/avatar";
+import { Avatar, looks, type AvatarState } from "@/components/avatar";
 import { PageHeading, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 type Correction = { original: string; better: string; explanation: string };
 type Turn = { position: number; transcript: string; corrected: string; corrections: Correction[]; reply: string; created_at: string };
-type Conversation = { id: string; greeting: string; filename: string | null; level: string; accent: string; language: string; created_at: string; turns?: Turn[] };
+type Conversation = { id: string; voice?: string | null; greeting: string; filename: string | null; level: string; accent: string; language: string; created_at: string; turns?: Turn[] };
 type Summary = Conversation & { turn_count: number };
+type Voice = { id: string; label: string; accent: string; gender: string; description: string };
+const prefsKey = "lingualab-conversation-prefs";
+function loadPrefs(): { look?: string; voices?: Record<string, string> } {
+  try { return JSON.parse(localStorage.getItem(prefsKey) || "{}"); } catch { return {}; }
+}
 const MAX_SECONDS = 60;
 const status: Record<AvatarState, string> = { idle: "Gotowa do rozmowy", listening: "Słucham…", thinking: "Myślę…", speaking: "Mówię…" };
 
@@ -23,6 +28,9 @@ export default function ConversationPage() {
   const [level, setLevel] = useState("B1");
   const [accent, setAccent] = useState("gb");
   const [language, setLanguage] = useState("pl");
+  const [lookId, setLookId] = useState(looks[0].id);
+  const [voices, setVoices] = useState<Record<string, string>>({});
+  const voiceList = useRemote<{ provider: string; voices: Voice[] }>("/v1/voices");
   const [conversation, setConversation] = useState<Conversation>();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [phase, setPhase] = useState<AvatarState>("idle");
@@ -40,7 +48,17 @@ export default function ConversationPage() {
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const log = useRef<HTMLDivElement>(null);
   const ready = materials.data?.filter(m => m.status === "ready") || [];
+  const look = looks.find(l => l.id === lookId) || looks[0];
+  const accentVoices = voiceList.data?.voices.filter(v => v.accent === accent) || [];
+  const voice = accentVoices.find(v => v.id === voices[accent])?.id || "";
+  function sample() {
+    if (!voice || !player.current) return;
+    setNotice(""); player.current.src = `/voice-samples/${voice}.wav`;
+    void player.current.play().catch(() => setNotice("Nie udało się odtworzyć próbki głosu."));
+  }
 
+  useEffect(() => { const saved = loadPrefs(); if (saved.look) setLookId(saved.look); if (saved.voices) setVoices(saved.voices); }, []);
+  useEffect(() => { try { localStorage.setItem(prefsKey, JSON.stringify({ look: lookId, voices })); } catch { /* preferences are optional */ } }, [lookId, voices]);
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [turns, conversation]);
   useEffect(() => () => {
     discard.current = true; clearInterval(timer.current);
@@ -70,7 +88,7 @@ export default function ConversationPage() {
     e.preventDefault(); setBusy(true); setError(""); setNotice(""); setTurns([]); setConversation(undefined);
     try {
       const created = await request<Conversation>("/v1/conversations", { method: "POST",
-        body: JSON.stringify({ document_id: document || null, level, accent, language }) });
+        body: JSON.stringify({ document_id: document || null, level, accent, language, voice: voice || null }) });
       setConversation(created); past.reload(); void speak(created.id, 0);
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się rozpocząć rozmowy."); }
     finally { setBusy(false); }
@@ -81,6 +99,7 @@ export default function ConversationPage() {
     try {
       const detail = await request<Conversation>(`/v1/conversations/${summary.id}`);
       setConversation(detail); setTurns(detail.turns || []); setLevel(detail.level); setAccent(detail.accent); setLanguage(detail.language);
+      if (detail.voice) setVoices(value => ({ ...value, [detail.accent]: detail.voice as string }));
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się otworzyć rozmowy."); }
     finally { setBusy(false); }
   }
@@ -155,10 +174,12 @@ export default function ConversationPage() {
       <form onSubmit={begin}><label>Temat rozmowy<select value={document} onChange={e => setDocument(e.target.value)} disabled={busy || recording}><option value="">Swobodna rozmowa</option>{ready.map(m => <option value={m.id} key={m.id}>Materiał: {m.filename}</option>)}</select></label>
         <label>Poziom angielskiego<select value={level} onChange={e => setLevel(e.target.value)} disabled={busy || recording}>{["A1","A2","B1","B2","C1","C2"].map(l => <option key={l}>{l}</option>)}</select></label>
         <label>Odmiana angielskiego<select value={accent} onChange={e => setAccent(e.target.value)} disabled={busy || recording}><option value="gb">Brytyjski</option><option value="us">Amerykański</option></select></label>
+        {accentVoices.length > 0 && <div className="field-group"><label htmlFor="voice">Głos avatara</label><span className="voice-row"><select id="voice" value={voice} onChange={e => setVoices(value => ({ ...value, [accent]: e.target.value }))} disabled={busy || recording}><option value="">Domyślny</option>{accentVoices.map(v => <option value={v.id} key={v.id}>{v.label} · {v.gender === "female" ? "kobiecy" : "męski"}, {v.description}</option>)}</select><Button type="button" variant="secondary" aria-label="Posłuchaj próbki głosu" disabled={!voice || busy || recording} onClick={sample}><Play size={15}/></Button></span></div>}
+        <fieldset className="look-field"><legend>Wygląd avatara</legend><div className="look-picker" role="radiogroup" aria-label="Wygląd avatara">{looks.map(l => <label key={l.id} className="look-option"><input type="radio" name="look" value={l.id} checked={l.id === lookId} onChange={() => setLookId(l.id)}/><Avatar state="idle" look={l}/><small>{l.label}</small></label>)}</div></fieldset>
         <label>Język wyjaśnień<select value={language} onChange={e => setLanguage(e.target.value)} disabled={busy || recording}><option value="pl">Polski</option><option value="en">English</option></select></label>
         <Button type="submit" disabled={busy || recording} className="full-width">{busy && !conversation ? "Przygotowujemy…" : conversation ? "Nowa rozmowa" : "Rozpocznij rozmowę"}<ArrowRight size={16}/></Button></form>
       <div className="tip"><Mic size={20}/><p>Naciśnij mikrofon, powiedz zdanie i zakończ nagrywanie. Jeśli wolisz, możesz też pisać.</p></div></Card>
-      <Card className="practice-card conversation-card"><div className="avatar-stage"><Avatar state={phase}/><p className="avatar-status" role="status" aria-live="polite">{conversation ? status[phase] : "Rozpocznij rozmowę, aby się przywitać"}</p></div>
+      <Card className="practice-card conversation-card"><div className="avatar-stage"><Avatar state={phase} look={look}/><p className="avatar-status" role="status" aria-live="polite">{conversation ? status[phase] : "Rozpocznij rozmowę, aby się przywitać"}</p></div>
         <audio ref={player} className="sr-only" onPlaying={() => setPhase("speaking")} onEnded={() => setPhase("idle")} onPause={() => setPhase(p => p === "speaking" ? "idle" : p)} onError={() => setPhase("idle")}/>
         {notice && <p className="conversation-notice" role="status">{notice}</p>}
         {!conversation ? <div className="conversation-idle"><p>Avatar przywita się głosem, a potem poprawi Twoje zdania.</p><div className="steps"><span>01 Mów</span><span>02 Słuchaj</span><span>03 Popraw</span></div></div> :
