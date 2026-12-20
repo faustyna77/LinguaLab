@@ -11,7 +11,7 @@ zgodny project_id, decyzje użytkownika zapisane. Schema SQL w db/migrations/001
 ## Current stage
 bootstrap, implement fazy 1–4 i 4a i verify lokalnego MVP ukończone.
 61 testów backendu, 4 E2E, lint/typecheck/build i migracje PASS.
-Oczekiwanie na konfigurację zewnętrznego wdrożenia; patrz deployment-preflight.md.
+Oczekiwanie na konfigurację zewnętrznego wdrożenia.
 ## Permission boundary
 Wdrożenie zewnętrzne dopiero po weryfikacji, wskazaniu projektów i regionu, z limitem 20 PLN/miesiąc (preferowane 0)
 oraz potwierdzeniu konkretnej akcji. Lokalny bootstrap i implementacja upoważnione.

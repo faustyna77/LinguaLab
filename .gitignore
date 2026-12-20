@@ -20,3 +20,12 @@ __pycache__/
 .vercel/
 playwright-report/
 test-results/
+
+# Editor / OS / tooling
+.DS_Store
+*.log
+coverage/
+.claude/
+
+# Local deployment notes with account and resource identifiers
+context/projects/*/deployment-preflight.md
