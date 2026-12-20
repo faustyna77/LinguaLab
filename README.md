@@ -167,6 +167,19 @@ wypowiedzią pokazuje poprawioną wersję i krótkie wyjaśnienia (po polsku lub
   limity `MAX_DAILY_TURNS` i `MAX_TURN_AUDIO_BYTES`. Bez płatnego fallbacku.
 - Migracja `db/migrations/003_conversations.sql` musi zostać zastosowana przed wdrożeniem.
 
+## Słówka i fiszki
+
+Strona `/slowka`: AI wybiera z materiału słówka i zwroty (z tłumaczeniem, zdaniem przykładowym i jego
+tłumaczeniem), a użytkownik ćwiczy je w czterech trybach: fiszki, quiz, uzupełnianie luk i tłumaczenie zdań.
+
+- Powtórki w odstępach (pudełka Leitnera): po poprawnej odpowiedzi słówko wraca po 1, 3, 7, 14, 30 i 60 dniach;
+  błąd cofa je do pudełka 0 (do powtórki od razu). „Opanowane” to pudełko 3 i wyższe. Pulpit pokazuje, ile słówek czeka.
+- Kierunki: angielski → polski, polski → angielski albo mieszany. Wymowa (TTS) przy fiszkach i po odpowiedzi.
+- Quiz i luki są sprawdzane algorytmicznie (jedna literówka w luce jest tolerowana); tłumaczenie zdań ocenia AI
+  (każde wierne tłumaczenie jest akceptowane), a awaria AI nie zmienia postępów.
+- Limity: `MAX_VOCAB_ITEMS` (1000 na konto) i `MAX_DAILY_VOCAB_ITEMS` (200 dziennie). Dane są prywatne dla konta.
+- Migracja `db/migrations/005_vocabulary.sql` musi zostać zastosowana przed wdrożeniem.
+
 ## Zasady danych i ograniczenia
 
 Limit domyślny: 10 MiB/plik, 100 dokumentów/konto, 200 nowych dyktand/dobę.
