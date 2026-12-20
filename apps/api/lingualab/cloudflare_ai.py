@@ -48,12 +48,19 @@ class CloudflareAI:
         except (ValueError, AttributeError):
             raise ProviderUnavailable("Dostawca AI zwrócił nieprawidłowy JSON.") from None
 
-    def text(self, instructions: str, prompt: str, max_tokens: int) -> str:
-        result = self.run(self.cfg.cloudflare_text_model, {
+    def text(self, instructions: str, prompt: str, max_tokens: int, schema: dict | None = None) -> str:
+        payload = {
             "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
             "max_completion_tokens": max_tokens, "stream": False,
-        })
+        }
+        if schema:
+            payload["response_format"] = {"type": "json_schema",
+                "json_schema": {"name": "structured_reply", "schema": schema, "strict": True}}
+        result = self.run(self.cfg.cloudflare_text_model, payload)
         text = result.get("response")
+        if isinstance(text, (dict, list)):
+            # Structured output (json_schema) may come back already parsed.
+            text = json.dumps(text, ensure_ascii=False)
         if text is None:
             try:
                 text = result["choices"][0]["message"]["content"]
