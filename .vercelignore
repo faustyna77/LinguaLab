@@ -1,0 +1,9 @@
+.local
+.git
+.env*
+!.env.example
+node_modules
+.next
+context
+docs
+.hermes
