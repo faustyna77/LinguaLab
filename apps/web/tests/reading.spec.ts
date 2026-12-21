@@ -50,3 +50,72 @@ test("czytanie na głos: podświetlenie słów, wymowa wzorcowa po najechaniu i 
   await page.getByRole("button", { name:/Usuń tekst/ }).click();
   await expect(page.getByRole("heading", { name:"Ostatnie teksty" })).toHaveCount(0);
 });
+
+test("czytanie na żywo: słowa podświetlają się w trakcie, a dokładny wynik zastępuje podgląd", async ({ page }) => {
+  // Stand-in for the browser's speech recogniser: the test decides what it "hears".
+  await page.addInitScript(() => {
+    class FakeRecognition {
+      lang = ""; continuous = false; interimResults = false;
+      onresult: ((event: unknown) => void) | null = null; onend: (() => void) | null = null; onerror: ((event: unknown) => void) | null = null;
+      start() { (window as unknown as { fakeSpeech: FakeRecognition }).fakeSpeech = this; }
+      stop() { setTimeout(() => this.onend?.(), 0); }
+      say(text: string) { this.onresult?.({ results: [{ 0: { transcript: text } }] }); }
+    }
+    Object.assign(window, { SpeechRecognition: FakeRecognition, webkitSpeechRecognition: FakeRecognition });
+  });
+  const say = (text: string) => page.evaluate(value => (window as unknown as { fakeSpeech: { say(t: string): void } }).fakeSpeech.say(value), text);
+  await page.goto("/logowanie");
+  await page.getByLabel("Email", { exact:true }).fill(`czytanie-live-${Date.now()}-${test.info().project.name}@example.test`);
+  await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
+  await page.getByRole("link", { name:"Materiały", exact:true }).click();
+  await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({ name:"notes.txt", mimeType:"text/plain",
+    buffer:Buffer.from("Learning English makes technical discussions easier. Practice every day to improve your skills. Reading articles builds vocabulary quickly.") });
+  await expect(page.getByText("Materiał jest gotowy. Możesz rozpocząć dyktando.")).toBeVisible({ timeout:30000 });
+  await page.getByRole("link", { name:"Czytanie", exact:true }).click();
+  await expect(page.getByLabel("Podświetlaj słowa na żywo")).toBeChecked();
+  await page.getByRole("combobox").first().selectOption({ label:"notes.txt" });
+  await page.getByRole("button", { name:"Przygotuj tekst" }).click();
+  const text = page.getByLabel("Tekst do przeczytania");
+  await expect(text).toContainText("Learning English makes", { timeout:30000 });
+
+  await page.getByRole("button", { name:"Zacznij czytać" }).click();
+  await expect(page.getByRole("button", { name:/Zakończ czytanie/ })).toBeVisible();
+  await expect(text.locator(".rword.current")).toHaveText("Learning");
+  await say("learning english makes technical");
+  await expect(text.locator(".rword.good")).toHaveText(["Learning", "English", "makes", "technical"]);
+  await expect(text.locator(".rword.current")).toHaveText("discussions");
+  // A half-heard word is not judged yet...
+  await say("learning english makes technical dis");
+  await expect(text.locator(".rword.bad")).toHaveCount(0);
+  // ...but once the student has read on, it is marked wrong and shows what was heard.
+  await say("learning english makes technical dis easier");
+  const wrong = text.locator(".rword.bad");
+  await expect(wrong).toHaveCount(1);
+  await expect(wrong).toContainText("discussions");
+  await wrong.hover();
+  await expect(wrong.getByRole("tooltip")).toContainText("dis");
+  await expect(text.locator(".rword.good")).toHaveText(["Learning", "English", "makes", "technical", "easier."]);
+
+  // The accurate server check (fake microphone, test-mode recogniser hears "I am learning English.") replaces the preview.
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name:/Zakończ czytanie/ }).click();
+  await expect(page.getByText(/poprawnie przeczytanych słów/)).toBeVisible({ timeout:30000 });
+  await expect(text.locator(".rword.good")).toHaveText(["Learning", "English"]);
+  await expect(text.locator(".rword.bad")).toHaveCount(16);
+  await expect(page.locator(".speak-sentence")).toHaveCount(3);
+});
+
+test("podświetlanie na żywo można wyłączyć", async ({ page }) => {
+  await page.addInitScript(() => {
+    class Stub { start() { /* never listens */ } stop() { /* nothing to stop */ } }
+    Object.assign(window, { SpeechRecognition: Stub, webkitSpeechRecognition: Stub });
+  });
+  await page.goto("/logowanie");
+  await page.getByLabel("Email", { exact:true }).fill(`czytanie-off-${Date.now()}-${test.info().project.name}@example.test`);
+  await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
+  await page.getByRole("link", { name:"Czytanie", exact:true }).click();
+  await expect(page.getByText(/dźwięk jest wtedy wysyłany do jej dostawcy/)).toBeVisible();
+  await page.getByLabel("Podświetlaj słowa na żywo").uncheck();
+  await page.reload();
+  await expect(page.getByLabel("Podświetlaj słowa na żywo")).not.toBeChecked();
+});

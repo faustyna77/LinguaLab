@@ -188,6 +188,8 @@ Strona **Czytanie** (`/czytanie`) generuje z wybranego materiału krótki tekst 
 - po najechaniu (lub dotknięciu / fokusie klawiatury) na czerwone słowo widać, co program usłyszał, a po ok. 0,35 s odtwarza się wzorcowa wymowa; przy każdym zdaniu jest głośnik z wymową całego zdania;
 - wynik to odsetek poprawnie przeczytanych słów; można czytać ten sam tekst wielokrotnie, a ostatnie teksty wracają na liście.
 
+**Podświetlanie na żywo.** W przeglądarkach z wbudowanym rozpoznawaniem mowy (Chrome, Edge, Safari) słowa zmieniają kolor już w trakcie czytania: dopasowanie do tekstu liczy `apps/web/lib/live-align.ts` na wynikach przeglądarki, a ostatnie, jeszcze niepewne słowo czeka na rozstrzygnięcie. Po zakończeniu czytania dokładne sprawdzenie Whisperem zastępuje podgląd. Przeglądarkowe rozpoznawanie wysyła dźwięk do dostawcy przeglądarki (np. Google), dlatego jest przełącznik „Podświetlaj słowa na żywo” z taką informacją (zapamiętywany lokalnie). Bez obsługi w przeglądarce lub po wyłączeniu wynik pojawia się dopiero po czytaniu.
+
 Ograniczenia: to ocena z rozpoznawania mowy, nie fonetyczna analiza — model bywa wyrozumiały dla akcentu i może „wygładzić” drobne błędy, a słowo wymówione bardzo niewyraźnie może zostać zrozumiane inaczej. API: `POST /v1/readings`, `GET /v1/readings[/{id}]`, `POST /v1/readings/{id}/attempts` (WAV), `GET /v1/readings/{id}/audio?word=N|sentence=N`, `DELETE`. Audio wzorcowe powstaje wyłącznie z tekstu własnego fragmentu użytkownika. Limity dzienne: `MAX_DAILY_READINGS`, `MAX_DAILY_READING_ATTEMPTS`.
 
 ## Zasady danych i ograniczenia
