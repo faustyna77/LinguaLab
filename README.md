@@ -180,6 +180,16 @@ tłumaczeniem), a użytkownik ćwiczy je w czterech trybach: fiszki, quiz, uzupe
 - Limity: `MAX_VOCAB_ITEMS` (1000 na konto) i `MAX_DAILY_VOCAB_ITEMS` (200 dziennie). Dane są prywatne dla konta.
 - Migracja `db/migrations/005_vocabulary.sql` musi zostać zastosowana przed wdrożeniem.
 
+## Czytanie na głos
+
+Strona **Czytanie** (`/czytanie`) generuje z wybranego materiału krótki tekst (3–5 zdań, bez cyfr i symboli, na wybranym poziomie CEFR). Użytkownik czyta go do mikrofonu (do 80 s), nagranie jest zamieniane w przeglądarce na WAV 16 kHz i rozpoznawane przez Whisper (`stt_provider`). Następnie każde słowo tekstu jest porównywane z tym, co usłyszał program:
+
+- poprawnie przeczytane słowa świecą się **na zielono**, błędne lub pominięte **na czerwono**;
+- po najechaniu (lub dotknięciu / fokusie klawiatury) na czerwone słowo widać, co program usłyszał, a po ok. 0,35 s odtwarza się wzorcowa wymowa; przy każdym zdaniu jest głośnik z wymową całego zdania;
+- wynik to odsetek poprawnie przeczytanych słów; można czytać ten sam tekst wielokrotnie, a ostatnie teksty wracają na liście.
+
+Ograniczenia: to ocena z rozpoznawania mowy, nie fonetyczna analiza — model bywa wyrozumiały dla akcentu i może „wygładzić” drobne błędy, a słowo wymówione bardzo niewyraźnie może zostać zrozumiane inaczej. API: `POST /v1/readings`, `GET /v1/readings[/{id}]`, `POST /v1/readings/{id}/attempts` (WAV), `GET /v1/readings/{id}/audio?word=N|sentence=N`, `DELETE`. Audio wzorcowe powstaje wyłącznie z tekstu własnego fragmentu użytkownika. Limity dzienne: `MAX_DAILY_READINGS`, `MAX_DAILY_READING_ATTEMPTS`.
+
 ## Zasady danych i ograniczenia
 
 Limit domyślny: 10 MiB/plik, 100 dokumentów/konto, 200 nowych dyktand/dobę.
