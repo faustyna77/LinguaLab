@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import String, Text, Integer, DateTime, ForeignKey, JSON, UniqueConstraint
+from sqlalchemy import String, Text, Integer, Float, DateTime, ForeignKey, JSON, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -103,4 +103,26 @@ class VocabItem(Base):
     correct_count: Mapped[int] = mapped_column(Integer, default=0)
     wrong_count: Mapped[int] = mapped_column(Integer, default=0)
     last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReadingPassage(Base):
+    __tablename__ = "reading_passages"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
+    document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    level: Mapped[str] = mapped_column(String(2))
+    accent: Mapped[str] = mapped_column(String(2))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReadingAttempt(Base):
+    __tablename__ = "reading_attempts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    passage_id: Mapped[str] = mapped_column(ForeignKey("reading_passages.id", ondelete="CASCADE"))
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
+    transcript: Mapped[str] = mapped_column(Text)
+    accuracy: Mapped[float] = mapped_column(Float)
+    result: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
