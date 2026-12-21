@@ -192,6 +192,15 @@ Strona **Czytanie** (`/czytanie`) generuje z wybranego materiału krótki tekst 
 
 Ograniczenia: to ocena z rozpoznawania mowy, nie fonetyczna analiza — model bywa wyrozumiały dla akcentu i może „wygładzić” drobne błędy, a słowo wymówione bardzo niewyraźnie może zostać zrozumiane inaczej. API: `POST /v1/readings`, `GET /v1/readings[/{id}]`, `POST /v1/readings/{id}/attempts` (WAV), `GET /v1/readings/{id}/audio?word=N|sentence=N`, `DELETE`. Audio wzorcowe powstaje wyłącznie z tekstu własnego fragmentu użytkownika. Limity dzienne: `MAX_DAILY_READINGS`, `MAX_DAILY_READING_ATTEMPTS`.
 
+## Wersja mobilna (PWA)
+
+Aplikacja webowa jest instalowana jak zwykła aplikacja na telefonie (Android: Chrome/Edge, iPhone i iPad: Safari → Udostępnij → „Do ekranu początkowego”), bez sklepów i opłat:
+
+- **Manifest** (`apps/web/app/manifest.ts`): nazwa, kolory, tryb pełnoekranowy (`standalone`), ikony 192/512 px i maskowalna, skróty do Rozmowy, Czytania i Słówek. Ikony są w `apps/web/public/icons/`.
+- **Układ telefonu** (≤ 800 px): dolne menu z pulpitem, dyktandem, rozmową, czytaniem i słówkami, a Materiały, Historia i wylogowanie pod „Więcej”; obszary bezpieczne (`env(safe-area-inset-*)`), pola 16 px (iOS nie przybliża strony), przyciski min. 44 px.
+- **Instalacja**: baner „Zainstaluj LinguaLab” (zdarzenie `beforeinstallprompt` w Chrome/Edge, krótka instrukcja w Safari na iPhonie), do zamknięcia; w zainstalowanej aplikacji się nie pokazuje.
+- **Service worker** (`apps/web/public/sw.js`, tylko w buildzie produkcyjnym): zapamiętuje pliki statyczne i ikony oraz pokazuje stronę „Brak połączenia”, gdy nie ma sieci. Nie przechwytuje API ani logowania, więc żadne dane użytkownika nie trafiają do pamięci podręcznej. Praca offline nie jest obsługiwana — ćwiczenia wymagają AI.
+
 ## Zasady danych i ograniczenia
 
 Limit domyślny: 10 MiB/plik, 100 dokumentów/konto, 200 nowych dyktand/dobę.
