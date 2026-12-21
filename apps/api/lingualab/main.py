@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import session
 from .auth import identity
-from .common import owned, quota_lock
+from .common import owned, quota_lock, read_limited, check_wav
 from .models import Document, Chunk, Dictation, Attempt, Conversation, ConversationTurn, now
 from .extraction import suffix, extract
 from .storage import storage
@@ -323,26 +323,15 @@ def conversation_view(conv: Conversation, turns=None, filename=None):
 
 async def turn_input(request: Request):
     """Reads either a typed message (JSON) or a recorded utterance (WAV), within the size limit."""
-    limit = settings().max_turn_audio_bytes
-    length = request.headers.get("content-length", "0")
-    if length.isdigit() and int(length) > limit:
-        raise HTTPException(413, "Nagranie jest zbyt długie. Nagraj krótszą wypowiedź.")
-    body = bytearray()
-    async for part in request.stream():
-        body.extend(part)
-        if len(body) > limit:
-            raise HTTPException(413, "Nagranie jest zbyt długie. Nagraj krótszą wypowiedź.")
+    body = await read_limited(request, settings().max_turn_audio_bytes, "Nagranie jest zbyt długie. Nagraj krótszą wypowiedź.")
     kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if kind == "application/json":
         try:
-            return "text", TextTurn.model_validate_json(bytes(body)).text.strip()
+            return "text", TextTurn.model_validate_json(body).text.strip()
         except ValueError:
             raise HTTPException(422, "Wpisz wiadomość (do 1000 znaków).") from None
     if kind in ("audio/wav", "audio/x-wav", "audio/wave"):
-        data = bytes(body)
-        if len(data) < 1000 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
-            raise HTTPException(422, "Nie udało się odczytać nagrania. Spróbuj nagrać ponownie.")
-        return "audio", data
+        return "audio", check_wav(body)
     raise HTTPException(415, "Nieobsługiwany format wiadomości.")
 
 
@@ -470,5 +459,7 @@ def turn_audio(conversation_id: str, position: int, user: str = Depends(identity
 
 # Vocabulary routes live in their own module; imported last so shared helpers are already defined.
 from .vocab import router as vocab_router  # noqa: E402
+from .reading import router as reading_router  # noqa: E402
 
 app.include_router(vocab_router)
+app.include_router(reading_router)
