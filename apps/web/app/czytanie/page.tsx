@@ -207,7 +207,7 @@ export default function ReadingPage() {
   const cursor = recording && live ? sentences?.flatMap(sentence => sentence.tokens).find(token => token.status === "idle")?.i : undefined;
   const wrongCount = attempt ? attempt.total - attempt.correct : 0;
 
-  return <><PageHeading eyebrow="ĆWICZ WYMOWĘ NA GŁOS" title="Czytanie na głos" description="Przeczytaj tekst z własnego materiału. Poprawnie przeczytane słowa zaświecą się na zielono, a błędne na czerwono — najedź na nie, aby usłyszeć wzorcową wymowę."/>
+  return <><PageHeading eyebrow="ĆWICZ WYMOWĘ NA GŁOS" title="Czytanie na głos" description="Przeczytaj tekst z własnego materiału. Poprawnie przeczytane słowa zaświecą się na zielono, a błędne na czerwono — najedź na nie lub stuknij, aby usłyszeć wzorcową wymowę."/>
     <ErrorState message={error || materials.error}/>
     {materials.loading ? <Loading/> : <div className="dictation-grid"><Card className="settings-card"><h2>Twój tekst</h2><p className="muted">Wybierz materiał, z którego powstanie fragment do przeczytania.</p>
       <form onSubmit={begin}><label>Materiał<select value={document} onChange={e => setDocument(e.target.value)} disabled={busy || recording || checking} required><option value="">Wybierz materiał</option>{ready.map(m => <option value={m.id} key={m.id}>{m.filename}</option>)}</select></label>

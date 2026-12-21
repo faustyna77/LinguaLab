@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { goTo } from "./nav";
 
 test("prywatny materiał, dyktando i historia", async ({ page }) => {
   const email = `uczen-${Date.now()}-${test.info().project.name}@example.test`;
@@ -8,7 +9,7 @@ test("prywatny materiał, dyktando i historia", async ({ page }) => {
   await expect(page.getByRole("heading", { name:"Twój angielski, krok po kroku." })).toBeVisible();
   await expect(page.getByText("Tutaj zacznie się Twoja historia")).toBeVisible();
   await page.screenshot({ path:test.info().outputPath("dashboard.png"), fullPage:true });
-  await page.getByRole("link", { name:"Materiały", exact:true }).click();
+  await goTo(page, "Materiały");
   await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({
     name:"english-notes.txt", mimeType:"text/plain",
     buffer:Buffer.from("Learning English makes technical discussions easier. Practice every day to improve your skills.")
@@ -25,12 +26,12 @@ test("prywatny materiał, dyktando i historia", async ({ page }) => {
   await expect(page.getByRole("heading", { name:"Zdanie wzorcowe" })).toBeVisible();
   await expect(page.locator(".reference")).toHaveText("Learning English makes technical discussions easier.");
   await expect(page.locator(".result-summary")).toContainText("100");
-  await page.getByRole("link", { name:"Historia", exact:true }).click();
+  await goTo(page, "Historia");
   await expect(page.locator("summary")).toContainText("english-notes.txt");
   await page.locator("summary").click();
   await expect(page.getByRole("heading", { name:"Zdanie wzorcowe" })).toBeVisible();
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", await page.locator("body").evaluate(el => el.clientWidth));
-  await page.getByRole("link", { name:"Materiały", exact:true }).click();
+  await goTo(page, "Materiały");
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name:"Usuń english-notes.txt" }).click();
   await expect(page.getByText("Materiał został usunięty.")).toBeVisible();
@@ -40,10 +41,10 @@ test("niedozwolony plik i niedostępne API", async ({ page }) => {
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(`error-${Date.now()}@example.test`);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Materiały", exact:true }).click();
+  await goTo(page, "Materiały");
   await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({ name:"file.exe", mimeType:"application/octet-stream", buffer:Buffer.from("bad") });
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Wybierz PDF, DOCX, PPTX lub TXT.");
   await page.route("**/v1/history", route => route.fulfill({ status:503, contentType:"application/json", body:JSON.stringify({ detail:"Usługa jest chwilowo niedostępna." }) }));
-  await page.getByRole("link", { name:"Historia", exact:true }).click();
+  await goTo(page, "Historia");
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Usługa jest chwilowo niedostępna.");
 });

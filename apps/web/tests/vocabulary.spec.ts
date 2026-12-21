@@ -1,14 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
+import { goTo } from "./nav";
 
 async function prepare(page: Page, label: string) {
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(`slowka-${label}-${Date.now()}-${test.info().project.name}@example.test`);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Materiały", exact:true }).click();
+  await goTo(page, "Materiały");
   await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({ name:"notes.txt", mimeType:"text/plain",
     buffer:Buffer.from("Learning English makes technical discussions easier. Practice every day to improve your skills. Reading articles builds vocabulary quickly.") });
   await expect(page.getByText("Materiał jest gotowy. Możesz rozpocząć dyktando.")).toBeVisible({ timeout:30000 });
-  await page.getByRole("link", { name:"Słówka", exact:true }).click();
+  await goTo(page, "Słówka");
   await expect(page.getByRole("heading", { name:"Słówka i fiszki" })).toBeVisible();
   await expect(page.getByText("Twoja lista jest jeszcze pusta")).toBeVisible();
   await page.getByRole("button", { name:"Wybierz słówka z materiału" }).click();
@@ -70,7 +71,7 @@ test("słówka: wybór z materiału, fiszki, quiz, luki i tłumaczenie", async (
 
 test("słówka: pulpit pokazuje powtórki, a słówko można usunąć", async ({ page }) => {
   const rows = await prepare(page, "pulpit");
-  await page.getByRole("link", { name:"Pulpit", exact:true }).click();
+  await goTo(page, "Pulpit");
   await expect(page.getByText(`${rows.length} słówek czeka na powtórkę`)).toBeVisible({ timeout:15000 });
   await page.getByRole("link", { name:"Powtórz teraz" }).click();
   await expect(page.getByRole("tab", { name:/Ćwicz/ })).toHaveAttribute("aria-selected", "true");

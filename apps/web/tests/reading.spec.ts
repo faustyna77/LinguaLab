@@ -1,16 +1,17 @@
 import { test, expect } from "@playwright/test";
+import { goTo } from "./nav";
 
 test("czytanie na głos: podświetlenie słów, wymowa wzorcowa po najechaniu i usuwanie", async ({ page }) => {
   const email = `czytanie-${Date.now()}-${test.info().project.name}@example.test`;
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(email);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Materiały", exact:true }).click();
+  await goTo(page, "Materiały");
   await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({ name:"notes.txt", mimeType:"text/plain",
     buffer:Buffer.from("Learning English makes technical discussions easier. Practice every day to improve your skills. Reading articles builds vocabulary quickly.") });
   await expect(page.getByText("Materiał jest gotowy. Możesz rozpocząć dyktando.")).toBeVisible({ timeout:30000 });
 
-  await page.getByRole("link", { name:"Czytanie", exact:true }).click();
+  await goTo(page, "Czytanie");
   await expect(page.getByRole("heading", { name:"Czytanie na głos" })).toBeVisible();
   await expect(page.getByRole("button", { name:"Przygotuj tekst" })).toBeDisabled();
   await page.getByRole("combobox").first().selectOption({ label:"notes.txt" });
@@ -67,11 +68,11 @@ test("czytanie na żywo: słowa podświetlają się w trakcie, a dokładny wynik
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(`czytanie-live-${Date.now()}-${test.info().project.name}@example.test`);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Materiały", exact:true }).click();
+  await goTo(page, "Materiały");
   await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({ name:"notes.txt", mimeType:"text/plain",
     buffer:Buffer.from("Learning English makes technical discussions easier. Practice every day to improve your skills. Reading articles builds vocabulary quickly.") });
   await expect(page.getByText("Materiał jest gotowy. Możesz rozpocząć dyktando.")).toBeVisible({ timeout:30000 });
-  await page.getByRole("link", { name:"Czytanie", exact:true }).click();
+  await goTo(page, "Czytanie");
   await expect(page.getByLabel("Podświetlaj słowa na żywo")).toBeChecked();
   await page.getByRole("combobox").first().selectOption({ label:"notes.txt" });
   await page.getByRole("button", { name:"Przygotuj tekst" }).click();
@@ -113,7 +114,7 @@ test("podświetlanie na żywo można wyłączyć", async ({ page }) => {
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(`czytanie-off-${Date.now()}-${test.info().project.name}@example.test`);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Czytanie", exact:true }).click();
+  await goTo(page, "Czytanie");
   await expect(page.getByText(/dźwięk jest wtedy wysyłany do jej dostawcy/)).toBeVisible();
   await page.getByLabel("Podświetlaj słowa na żywo").uncheck();
   await page.reload();

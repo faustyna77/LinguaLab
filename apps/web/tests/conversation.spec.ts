@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { goTo } from "./nav";
 
 test("rozmowa z avatarem: powitanie, wiadomość tekstowa, nagranie i poprawki", async ({ page }) => {
   const email = `rozmowa-${Date.now()}-${test.info().project.name}@example.test`;
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(email);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Rozmowa", exact:true }).click();
+  await goTo(page, "Rozmowa");
   await expect(page.getByRole("heading", { name:"Rozmowa z avatarem AI" })).toBeVisible();
   await expect(page.getByText("Avatar przywita się głosem")).toBeVisible();
   await page.getByRole("button", { name:"Rozpocznij rozmowę" }).click();
@@ -40,7 +41,7 @@ test("rozmowa bez zgody na mikrofon nie blokuje pisania", async ({ page, context
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(`bez-mikrofonu-${Date.now()}-${test.info().project.name}@example.test`);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Rozmowa", exact:true }).click();
+  await goTo(page, "Rozmowa");
   await page.getByRole("button", { name:"Rozpocznij rozmowę" }).click();
   await page.getByRole("button", { name:"Nagraj wypowiedź" }).click();
   await expect(page.getByText("Brak zgody na mikrofon.")).toBeVisible();
@@ -53,7 +54,7 @@ test("wybór wyglądu avatara i głosu jest zapamiętywany", async ({ page }) =>
   await page.goto("/logowanie");
   await page.getByLabel("Email", { exact:true }).fill(`wybor-${Date.now()}-${test.info().project.name}@example.test`);
   await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
-  await page.getByRole("link", { name:"Rozmowa", exact:true }).click();
+  await goTo(page, "Rozmowa");
   await expect(page.locator(".avatar-stage").getByRole("img", { name:/Avatar Ola/ })).toBeVisible();
   await page.getByRole("radio", { name:/Zoe/ }).check({ force:true });
   await expect(page.locator(".avatar-stage").getByRole("img", { name:/Avatar Zoe/ })).toBeVisible();
