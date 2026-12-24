@@ -9,9 +9,9 @@ import { PageHeading, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
-type Token = { i: number; text: string; status: "idle" | "ok" | "wrong" | "missed" | "skip"; heard: string };
+type Token = { i: number; text: string; status: "idle" | "ok" | "wrong" | "missed" | "mispronounced" | "unrated" | "skip"; heard: string };
 type Sentence = { i: number; tokens: Token[]; has_errors: boolean };
-type Attempt = { id: string; transcript: string; accuracy: number; correct: number; total: number };
+type Attempt = { id: string; transcript: string; accuracy: number; assessment?: "pronunciation" | "transcript"; correct: number; total: number };
 type Reading = { id: string; level: string; accent: string; filename: string | null; created_at: string; sentences: Sentence[];
   attempt: Attempt | null; attempt_count: number; best_accuracy: number | null };
 type Summary = { id: string; filename: string | null; level: string; accent: string; created_at: string; preview: string; attempt_count: number; best_accuracy: number | null };
@@ -204,10 +204,17 @@ export default function ReadingPage() {
   const attempt = reading?.attempt;
   const sentences = reading?.sentences.map(sentence => ({ ...sentence,
     tokens: sentence.tokens.map(token => live ? { ...token, status: live[token.i]?.status ?? token.status, heard: live[token.i]?.heard ?? "" } : token) }));
+  const wordFeedback = (token: Token) => {
+    if (token.status === "mispronounced") return "Wymowa do poprawy";
+    if (token.status === "wrong") return `Usłyszano: „${token.heard}”`;
+    return "Nie usłyszano tego słowa";
+  };
   const cursor = recording && live ? sentences?.flatMap(sentence => sentence.tokens).find(token => token.status === "idle")?.i : undefined;
+  const matchClass = !live && attempt?.assessment === "pronunciation" ? "rword good" : "rword recognized";
+  const unrated = !!attempt && !live && !!reading?.sentences.some(sentence => sentence.tokens.some(token => token.status === "unrated"));
   const wrongCount = attempt ? attempt.total - attempt.correct : 0;
 
-  return <><PageHeading eyebrow="ĆWICZ WYMOWĘ NA GŁOS" title="Czytanie na głos" description="Przeczytaj tekst z własnego materiału. Poprawnie przeczytane słowa zaświecą się na zielono, a błędne na czerwono — najedź na nie lub stuknij, aby usłyszeć wzorcową wymowę."/>
+  return <><PageHeading eyebrow="ĆWICZ WYMOWĘ NA GŁOS" title="Czytanie na głos" description="Przeczytaj tekst z własnego materiału. Najedź na czerwone słowo lub stuknij je, aby usłyszeć wzorcową wymowę."/>
     <ErrorState message={error || materials.error}/>
     {materials.loading ? <Loading/> : <div className="dictation-grid"><Card className="settings-card"><h2>Twój tekst</h2><p className="muted">Wybierz materiał, z którego powstanie fragment do przeczytania.</p>
       <form onSubmit={begin}><label>Materiał<select value={document} onChange={e => setDocument(e.target.value)} disabled={busy || recording || checking} required><option value="">Wybierz materiał</option>{ready.map(m => <option value={m.id} key={m.id}>{m.filename}</option>)}</select></label>
@@ -215,28 +222,29 @@ export default function ReadingPage() {
         <label>Odmiana angielskiego<select value={accent} onChange={e => setAccent(e.target.value)} disabled={busy || recording || checking}><option value="gb">Brytyjski</option><option value="us">Amerykański</option></select></label>
         <Button type="submit" disabled={busy || recording || checking || !document} className="full-width">{busy ? "Przygotowujemy…" : reading ? "Nowy tekst" : "Przygotuj tekst"}<ArrowRight size={16}/></Button></form>
       {liveSupported && <div className="live-toggle"><label className="live-check"><input type="checkbox" checked={liveOn} disabled={recording || checking} onChange={e => chooseLive(e.target.checked)}/>Podświetlaj słowa na żywo</label>
-        <small>Używa rozpoznawania mowy przeglądarki, więc dźwięk jest wtedy wysyłany do jej dostawcy (np. Google w Chrome). Dokładne sprawdzenie po czytaniu robi LinguaLab.</small></div>}
+        <small>Używa rozpoznawania mowy przeglądarki, więc dźwięk jest wtedy wysyłany do jej dostawcy (np. Google w Chrome). Podświetlenie na żywo pokazuje rozpoznane słowa. Wynik pojawi się po nagraniu.</small></div>}
       {ready.length === 0 && <p className="muted reading-empty">Najpierw dodaj i przetwórz materiał w zakładce Materiały.</p>}
-      <div className="tip"><Mic size={20}/><p>Czytaj wyraźnie, w swoim tempie. Rozpoznawanie mowy bywa wyrozumiałe dla akcentu, więc czerwone słowa to te, które program usłyszał inaczej niż w tekście.</p></div></Card>
+      <div className="tip"><Mic size={20}/><p>Czytaj wyraźnie, w swoim tempie. Po nagraniu sprawdzamy brzmienie każdego słowa: czerwone warto powtórzyć. Ocena jest automatyczna i czasem się myli.</p></div></Card>
       <Card className="practice-card reading-card">
         <audio ref={player} className="sr-only"/>
         {notice && <p className="conversation-notice" role="status">{notice}</p>}
         {!reading ? <div className="conversation-idle"><p>Wybierz materiał i przygotuj tekst — potem przeczytasz go na głos.</p><div className="steps"><span>01 Czytaj</span><span>02 Sprawdź</span><span>03 Posłuchaj wzoru</span></div></div> :
         <><div className="reading-meta"><span className="badge">{reading.filename || "Materiał"}</span><span className="badge">{reading.level} · {reading.accent === "gb" ? "brytyjski" : "amerykański"}</span></div>
-          <div className="reading-text" aria-label="Tekst do przeczytania">{sentences?.map(sentence => <span key={sentence.i} className={sentence.tokens.some(token => token.status === "wrong" || token.status === "missed") ? "sentence has-errors" : "sentence"}>
+          <div className="reading-text" aria-label="Tekst do przeczytania">{sentences?.map(sentence => <span key={sentence.i} className={sentence.tokens.some(token => token.status === "wrong" || token.status === "missed" || token.status === "mispronounced") ? "sentence has-errors" : "sentence"}>
             {attempt && !live && <button type="button" className={sentence.has_errors ? "speak-sentence bad" : "speak-sentence"} aria-label={`Posłuchaj całego zdania ${sentence.i + 1}`} title="Posłuchaj całego zdania" onClick={() => void play(reading, `sentence=${sentence.i}`)}><Volume2 size={14}/></button>}
-            {sentence.tokens.map(token => token.status === "wrong" || token.status === "missed" ?
-              <button type="button" key={token.i} className="rword bad" aria-label={`${token.text} — ${token.status === "wrong" ? `usłyszano: ${token.heard}` : "nie usłyszano"}. Posłuchaj wymowy`}
+            {sentence.tokens.map(token => token.status === "wrong" || token.status === "missed" || token.status === "mispronounced" ?
+              <button type="button" key={token.i} className="rword bad" aria-label={`${token.text} — ${wordFeedback(token)}. Posłuchaj wymowy`}
                 onMouseEnter={() => intent(token)} onMouseLeave={() => clearTimeout(hover.current)} onClick={() => { clearTimeout(hover.current); if (!recording) void play(reading, `word=${token.i}`); }}>
-                {token.text}<span className="rtip" role="tooltip">{token.status === "wrong" ? <>Usłyszano: <b>„{token.heard}”</b></> : "Nie usłyszano tego słowa"}<small>{loadingAudio === `word=${token.i}` ? "Pobieram wymowę…" : "Wymowa wzorcowa — kliknij, aby powtórzyć"}</small></span></button>
-              : <span key={token.i} className={token.status === "ok" ? "rword good" : token.i === cursor ? "rword current" : "rword"}>{token.text}</span>).reduce<React.ReactNode[]>((all, node, i) => i ? [...all, " ", node] : [node], [])}
+                {token.text}<span className="rtip" role="tooltip">{wordFeedback(token)}<small>{loadingAudio === `word=${token.i}` ? "Pobieram wymowę…" : "Wymowa wzorcowa — kliknij, aby powtórzyć"}</small></span></button>
+              : <span key={token.i} className={token.status === "unrated" ? "rword recognized" : token.status === "ok" ? matchClass : token.i === cursor ? "rword current" : "rword"}>{token.text}</span>).reduce<React.ReactNode[]>((all, node, i) => i ? [...all, " ", node] : [node], [])}
 {" "}</span>)}</div>
           <div className="composer"><div className="record-row">{recording ? <><Button type="button" variant="destructive" onClick={() => stop()}><Square size={16}/>Zakończ czytanie · {seconds}s</Button><Button type="button" variant="ghost" aria-label="Anuluj nagranie" onClick={() => stop(true)}><X size={16}/></Button></> :
             <Button type="button" disabled={busy || checking} onClick={() => void startRecording()}>{attempt ? <RotateCcw size={17}/> : <Mic size={17}/>}{checking ? "Sprawdzamy…" : attempt ? "Czytaj ponownie" : "Zacznij czytać"}</Button>}
             <span className="muted record-hint" role="status">{recording ? (live ? `Czytaj na głos — słowa podświetlą się na bieżąco (maks. ${MAX_SECONDS} s)` : `Czytaj na głos (maks. ${MAX_SECONDS} s)`) : checking ? "Dokładnie sprawdzamy nagranie…" : attempt ? "" : "Naciśnij i przeczytaj cały tekst"}</span></div></div>
-          {attempt && <div className="reading-result" aria-live="polite"><div className="reading-score"><strong>{Math.round(attempt.accuracy)}%</strong><span>poprawnie przeczytanych słów ({attempt.correct} z {attempt.total})</span></div>
-            <p className="reading-legend"><span className="rword good">poprawnie</span><span className="rword bad-legend">do poprawy{wrongCount ? ` (${wrongCount})` : ""}</span></p>
-            {wrongCount === 0 ? <p className="no-mistakes"><Check size={15}/>Każde słowo przeczytane poprawnie — świetnie!</p> : <p className="muted">Najedź na czerwone słowo, aby usłyszeć wymowę wzorcową. Ikona głośnika przy zdaniu odtworzy całe zdanie.</p>}
+          {attempt && <div className="reading-result" aria-live="polite"><div className="reading-score"><strong>{Math.round(attempt.accuracy)}%</strong><span>{attempt.assessment === "pronunciation" ? "słów bez uwag do wymowy" : "rozpoznanych słów zgodnych z tekstem"} ({attempt.correct} z {attempt.total})</span></div>
+            <p className="reading-legend"><span className={matchClass}>{attempt.assessment === "pronunciation" ? "dobra wymowa" : "zgodne z tekstem"}</span>{unrated && <span className="rword recognized">bez oceny wymowy</span>}<span className="rword bad-legend">do poprawy{wrongCount ? ` (${wrongCount})` : ""}</span></p>
+            {attempt.assessment !== "pronunciation" && <p className="muted">Ten wynik pokazuje zgodność rozpoznanych słów z tekstem. Oceny wymowy nie udało się wykonać, więc źle wymówione słowa mogły zostać pominięte.</p>}
+            {wrongCount === 0 ? <p className="no-mistakes"><Check size={15}/>{attempt.assessment === "pronunciation" ? "Nie wykryliśmy błędów wymowy." : "Wszystkie rozpoznane słowa zgadzają się z tekstem."}</p> : <p className="muted">Najedź na czerwone słowo, aby usłyszeć wymowę wzorcową. Ikona głośnika przy zdaniu odtworzy całe zdanie.</p>}
             <details className="reading-heard"><summary>Co usłyszał program</summary><p>{attempt.transcript}</p></details></div>}
         </>}
       </Card></div>}

@@ -25,8 +25,8 @@ test("czytanie na głos: podświetlenie słów, wymowa wzorcowa po najechaniu i 
   await expect(page.getByRole("button", { name:/Zakończ czytanie/ })).toBeVisible();
   await page.waitForTimeout(1500);
   await page.getByRole("button", { name:/Zakończ czytanie/ }).click();
-  await expect(page.getByText(/poprawnie przeczytanych słów/)).toBeVisible({ timeout:30000 });
-  await expect(text.locator(".rword.good")).toHaveText(["Learning", "English"]);
+  await expect(page.getByText(/rozpoznanych słów zgodnych z tekstem/)).toBeVisible({ timeout:30000 });
+  await expect(text.locator(".rword.recognized")).toHaveText(["Learning", "English"]);
   const missed = text.locator(".rword.bad");
   await expect(missed).toHaveCount(16);
   await expect(page.locator(".speak-sentence")).toHaveCount(3);
@@ -83,7 +83,7 @@ test("czytanie na żywo: słowa podświetlają się w trakcie, a dokładny wynik
   await expect(page.getByRole("button", { name:/Zakończ czytanie/ })).toBeVisible();
   await expect(text.locator(".rword.current")).toHaveText("Learning");
   await say("learning english makes technical");
-  await expect(text.locator(".rword.good")).toHaveText(["Learning", "English", "makes", "technical"]);
+  await expect(text.locator(".rword.recognized")).toHaveText(["Learning", "English", "makes", "technical"]);
   await expect(text.locator(".rword.current")).toHaveText("discussions");
   // A half-heard word is not judged yet...
   await say("learning english makes technical dis");
@@ -95,13 +95,13 @@ test("czytanie na żywo: słowa podświetlają się w trakcie, a dokładny wynik
   await expect(wrong).toContainText("discussions");
   await wrong.hover();
   await expect(wrong.getByRole("tooltip")).toContainText("dis");
-  await expect(text.locator(".rword.good")).toHaveText(["Learning", "English", "makes", "technical", "easier."]);
+  await expect(text.locator(".rword.recognized")).toHaveText(["Learning", "English", "makes", "technical", "easier."]);
 
   // The accurate server check (fake microphone, test-mode recogniser hears "I am learning English.") replaces the preview.
   await page.waitForTimeout(800);
   await page.getByRole("button", { name:/Zakończ czytanie/ }).click();
-  await expect(page.getByText(/poprawnie przeczytanych słów/)).toBeVisible({ timeout:30000 });
-  await expect(text.locator(".rword.good")).toHaveText(["Learning", "English"]);
+  await expect(page.getByText(/rozpoznanych słów zgodnych z tekstem/)).toBeVisible({ timeout:30000 });
+  await expect(text.locator(".rword.recognized")).toHaveText(["Learning", "English"]);
   await expect(text.locator(".rword.bad")).toHaveCount(16);
   await expect(page.locator(".speak-sentence")).toHaveCount(3);
 });
