@@ -11,5 +11,8 @@ openai
 pypdf
 python-docx
 python-pptx
+numpy
+onnxruntime
+cmudict
 pytest
 ruff

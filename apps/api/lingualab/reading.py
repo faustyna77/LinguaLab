@@ -1,4 +1,5 @@
 """Reading aloud: a passage from the user's material, a recording checked word by word, and model audio per word or sentence."""
+import logging
 import random
 import re
 from difflib import SequenceMatcher
@@ -9,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, func, delete
 from sqlalchemy.orm import Session
 from .ai import ai
+from . import pronunciation
 from .auth import identity
 from .common import owned, quota_lock, read_limited, check_wav
 from .config import settings
@@ -16,6 +18,7 @@ from .database import session
 from .models import Chunk, Document, ReadingAttempt, ReadingPassage, now
 from .scoring import words
 
+log = logging.getLogger("lingualab")
 router = APIRouter(prefix="/v1/readings", tags=["reading"])
 
 
@@ -40,7 +43,7 @@ def align(expected: list[str], heard: list[str]) -> list[dict]:
     result: list[dict] = []
     for tag, i1, i2, j1, j2 in SequenceMatcher(None, expected, heard, autojunk=False).get_opcodes():
         if tag == "equal":
-            result += [{"type": "equal", "actual": w} for w in expected[i1:i2]]
+            result += [{"type": "equal", "actual": heard[j], "at": j} for j in range(j1, j2)]
         elif tag in ("replace", "delete"):
             for offset, _ in enumerate(expected[i1:i2]):
                 if j1 + offset < j2:
@@ -50,8 +53,10 @@ def align(expected: list[str], heard: list[str]) -> list[dict]:
     return result
 
 
-def check(text: str, transcript: str) -> dict:
-    """Marks every token right or wrong by aligning what the student said with the passage."""
+def check(text: str, transcript: str, sounds: list[bool | None] | None = None) -> dict:
+    """Marks every token right or wrong by aligning what the student said with the passage.
+
+    `sounds` holds the acoustic verdict per transcript word (True: needs practice, None: could not be judged)."""
     tokens = [token for sentence in sentences_of(text) for token in sentence]
     spans = [words(token) for token in tokens]
     flat = [word for span in spans for word in span]
@@ -67,11 +72,13 @@ def check(text: str, transcript: str) -> dict:
         ops = outcome[cursor:cursor + len(span)]
         cursor += len(span)
         if all(op["type"] == "equal" for op in ops):
-            marks.append({"status": "ok", "heard": ""})
+            verdicts = [sounds[op["at"]] for op in ops] if sounds else [False]
+            status = "mispronounced" if any(verdicts) else "unrated" if None in verdicts else "ok"
+            marks.append({"status": status, "heard": ""})
         else:
             heard = " ".join(op["actual"] for op in ops if op["type"] == "substitution")
             marks.append({"status": "wrong" if heard else "missed", "heard": heard})
-    correct = sum(m["status"] == "ok" for m in marks)
+    correct = sum(m["status"] in ("ok", "unrated") for m in marks)
     total = sum(m["status"] != "skip" for m in marks)
     return {"tokens": marks, "correct": correct, "total": total}
 
@@ -85,12 +92,13 @@ def view(passage: ReadingPassage, filename: str | None, attempt: ReadingAttempt 
             mark = marks[number] if marks and number < len(marks) else {"status": "idle", "heard": ""}
             items.append({"i": number, "text": token, **mark})
             number += 1
-        sentences.append({"i": index, "tokens": items, "has_errors": any(t["status"] in ("wrong", "missed") for t in items)})
+        sentences.append({"i": index, "tokens": items, "has_errors": any(t["status"] in ("wrong", "missed", "mispronounced") for t in items)})
     result = {"id": passage.id, "level": passage.level, "accent": passage.accent, "filename": filename,
         "created_at": passage.created_at.isoformat(), "sentences": sentences, "attempt": None,
         "attempt_count": stats[0], "best_accuracy": stats[1]}
     if attempt:
         result["attempt"] = {"id": attempt.id, "transcript": attempt.transcript, "accuracy": round(attempt.accuracy, 1),
+            "assessment": attempt.result.get("assessment", "transcript"),
             "correct": attempt.result["correct"], "total": attempt.result["total"], "created_at": attempt.created_at.isoformat()}
     return result
 
@@ -188,7 +196,14 @@ def attempt(reading_id: str, audio: bytes = Depends(recording), user: str = Depe
     transcript = " ".join(ai().transcribe(audio).split())[:3000]
     if not words(transcript):
         raise HTTPException(422, "Nie usłyszeliśmy czytania. Mów bliżej mikrofonu i spróbuj ponownie.")
-    result = check(passage.text, transcript)
+    # The recogniser forgives bad pronunciation, so the sounds of the recognised words are checked separately.
+    sounds = None
+    if settings().pronunciation_check and settings().provider("stt") != "mock":
+        try:
+            sounds = pronunciation.assess(audio, words(transcript), passage.accent)
+        except pronunciation.Unavailable as exc:
+            log.warning("Reading scored from transcript only: %s", exc)
+    result = {**check(passage.text, transcript, sounds), "assessment": "pronunciation" if sounds else "transcript"}
     row = ReadingAttempt(passage_id=passage.id, owner_id=user, transcript=transcript, result=result,
         accuracy=round(result["correct"] / max(1, result["total"]) * 100, 1))
     db.add(row)

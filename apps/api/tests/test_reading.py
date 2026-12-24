@@ -183,3 +183,28 @@ def test_reading_only_the_start_keeps_the_start_green():
 def test_a_mispronounced_word_between_matches_is_marked_with_what_was_heard():
     result = reading_module.check("Practice every day to improve.", "practice every dey to improve")
     assert [m["status"] for m in result["tokens"]] == ["ok", "ok", "wrong", "ok", "ok"] and result["tokens"][2]["heard"] == "dey"
+
+
+def test_sounds_mark_recognised_words_that_were_mispronounced():
+    result = reading_module.check("She thought about Kubernetes.", "well she thought about kubernetes",
+        [False, False, True, False, None])
+    assert [m["status"] for m in result["tokens"]] == ["ok", "mispronounced", "ok", "unrated"]
+    assert result["correct"] == 3
+
+
+def test_attempt_uses_the_acoustic_check_and_falls_back_when_it_fails(client, monkeypatch):
+    from types import SimpleNamespace
+    auth = headers(client)
+    reading = start(client, auth)
+    real = reading_module.settings()
+    monkeypatch.setattr(reading_module, "settings", lambda: SimpleNamespace(pronunciation_check=True, provider=lambda task: "cloudflare",
+        max_turn_audio_bytes=real.max_turn_audio_bytes, max_daily_reading_attempts=9))
+    monkeypatch.setattr(reading_module.pronunciation, "assess", lambda audio, spoken, accent: [w == "english" for w in spoken])
+    result = read(client, auth, reading, PASSAGE).json()
+    assert result["attempt"]["assessment"] == "pronunciation" and dict(statuses(result))["English"] == "mispronounced"
+    assert result["sentences"][0]["has_errors"] and not result["sentences"][1]["has_errors"]
+    def fail(*args):
+        raise reading_module.pronunciation.Unavailable("no model")
+    monkeypatch.setattr(reading_module.pronunciation, "assess", fail)
+    result = read(client, auth, reading, PASSAGE).json()
+    assert result["attempt"]["assessment"] == "transcript" and result["attempt"]["accuracy"] == 100

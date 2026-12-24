@@ -16,6 +16,9 @@ dependencies = [
     "pypdf==7.4.1",
     "python-docx==1.2.0",
     "python-pptx==1.0.2",
+    "numpy==2.5.5",
+    "onnxruntime==1.32.0",
+    "cmudict==1.1.3",
 ]
 
 [tool.pytest.ini_options]

@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     max_daily_vocab_items: int = 200
     max_daily_translation_checks: int = 300
     max_turn_audio_bytes: int = 3 * 1024 * 1024
+    pronunciation_check: bool = True
     max_daily_readings: int = 60
     max_daily_reading_attempts: int = 150
 
