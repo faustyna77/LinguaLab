@@ -1,6 +1,7 @@
 import pytest
 from lingualab import reading as reading_module
 from lingualab.ai import AI
+from lingualab.pronunciation import Sound
 from lingualab.cloudflare_ai import ProviderUnavailable
 from conftest import headers, upload
 from test_ai_providers import config
@@ -187,8 +188,9 @@ def test_a_mispronounced_word_between_matches_is_marked_with_what_was_heard():
 
 def test_sounds_mark_recognised_words_that_were_mispronounced():
     result = reading_module.check("She thought about Kubernetes.", "well she thought about kubernetes",
-        [False, False, True, False, None])
+        [Sound(False), Sound(False, .5, .7), Sound(True, .7, 1.2), Sound(False, 1.2, 1.5), Sound(None)])
     assert [m["status"] for m in result["tokens"]] == ["ok", "mispronounced", "ok", "unrated"]
+    assert result["tokens"][1]["start"] == .7 and result["tokens"][1]["end"] == 1.2 and "start" not in result["tokens"][3]
     assert result["correct"] == 3
 
 
@@ -199,7 +201,7 @@ def test_attempt_uses_the_acoustic_check_and_falls_back_when_it_fails(client, mo
     real = reading_module.settings()
     monkeypatch.setattr(reading_module, "settings", lambda: SimpleNamespace(pronunciation_check=True, provider=lambda task: "cloudflare",
         max_turn_audio_bytes=real.max_turn_audio_bytes, max_daily_reading_attempts=9))
-    monkeypatch.setattr(reading_module.pronunciation, "assess", lambda audio, spoken, accent: [w == "english" for w in spoken])
+    monkeypatch.setattr(reading_module.pronunciation, "assess", lambda audio, spoken, accent: [Sound(w == "english", i, i + 1) for i, w in enumerate(spoken)])
     result = read(client, auth, reading, PASSAGE).json()
     assert result["attempt"]["assessment"] == "pronunciation" and dict(statuses(result))["English"] == "mispronounced"
     assert result["sentences"][0]["has_errors"] and not result["sentences"][1]["has_errors"]

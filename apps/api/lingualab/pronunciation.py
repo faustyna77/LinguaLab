@@ -12,6 +12,7 @@ import tempfile
 import threading
 import urllib.request
 import wave
+from dataclasses import dataclass
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
@@ -36,6 +37,14 @@ THRESHOLD = -2.0
 LETTERS = {"a": "AE", "b": "B", "c": "K", "d": "D", "e": "EH", "f": "F", "g": "G", "h": "HH", "i": "IH", "j": "JH",
     "k": "K", "l": "L", "m": "M", "n": "N", "o": "AA", "p": "P", "q": "K", "r": "R", "s": "S", "t": "T", "u": "AH",
     "v": "V", "w": "W", "x": "K S", "y": "IY", "z": "Z"}
+
+
+@dataclass(frozen=True)
+class Sound:
+    """Verdict for one spoken word and where it is in the recording (seconds), so the student can replay it."""
+    needs_practice: bool | None
+    start: float | None = None
+    end: float | None = None
 
 
 class Unavailable(Exception):
@@ -154,29 +163,33 @@ def features(window: np.ndarray, phones) -> np.ndarray | None:
         (likelihood(window, phones) - likelihood(window, heard)) / n, distance(heard, phones) / n, 1.0])
 
 
-def score_words(logp: np.ndarray, spoken: list[str], accent: str) -> list[float | None]:
-    """A badness score per spoken word (above THRESHOLD: needs practice); None when the word cannot be judged."""
+def score_words(logp: np.ndarray, spoken: list[str], accent: str) -> list[tuple[float | None, float | None, float | None]]:
+    """Per spoken word: badness score (above THRESHOLD: needs practice; None: cannot be judged), start and end in seconds."""
+    unknown = (None, None, None)
     accepted = [variants(word, accent) for word in spoken]
     chosen = [options[0] if options else filler(word) for options, word in zip(accepted, spoken)]
     sequence = [phone for phones in chosen for phone in phones]
     if not sequence or len(logp) < 2:
-        return [None] * len(spoken)
+        return [unknown] * len(spoken)
     spans = viterbi(logp, sequence)
     if spans is None:
-        return [None] * len(spoken)
-    result: list[float | None] = []
+        return [unknown] * len(spoken)
+    result: list[tuple[float | None, float | None, float | None]] = []
     at = 0
     for options, phones in zip(accepted, chosen):
         first, last = at, at + len(phones) - 1
         at += len(phones)
-        if not options:
-            result.append(None)
+        if not phones:
+            result.append(unknown)
             continue
         start = 0 if first == 0 else (spans[first - 1][1] + spans[first][0] + 1) // 2
         end = len(logp) if last == len(spans) - 1 else (spans[last][1] + spans[last + 1][0] + 1) // 2
+        # Phone peaks are short, so replay a little more than the peaks but not the neighbouring words.
+        times = (round(max(start - 2, spans[first][0] - 8, 0) * HOP / RATE, 2),
+            round(min(end + 2, spans[last][1] + 10, len(logp)) * HOP / RATE, 2))
         window = logp[max(start, spans[first][0] - 6):min(end, spans[last][1] + 7)]
         scores = [float(f @ WEIGHTS) for f in (features(window, option) for option in options) if f is not None]
-        result.append(min(scores) if scores else None)
+        result.append((min(scores) if scores else None, *times))
     return result
 
 
@@ -248,8 +261,8 @@ def posteriors(samples: np.ndarray) -> np.ndarray:
     return logits - np.logaddexp.reduce(logits, axis=1, keepdims=True)
 
 
-def assess(audio: bytes, spoken: list[str], accent: str) -> list[bool | None]:
-    """For each spoken word: True = needs practice, False = pronounced well, None = could not be judged."""
+def assess(audio: bytes, spoken: list[str], accent: str) -> list[Sound]:
+    """One verdict per spoken word: True = needs practice, False = pronounced well, None = could not be judged."""
     try:
         scores = score_words(posteriors(samples_of(audio)), spoken, accent)
     except Unavailable:
@@ -257,4 +270,4 @@ def assess(audio: bytes, spoken: list[str], accent: str) -> list[bool | None]:
     except Exception as exc:
         log.warning("Pronunciation check failed: %s", type(exc).__name__)
         raise Unavailable("acoustic model failed") from exc
-    return [None if score is None else score > THRESHOLD for score in scores]
+    return [Sound(None if score is None else score > THRESHOLD, start, end) for score, start, end in scores]

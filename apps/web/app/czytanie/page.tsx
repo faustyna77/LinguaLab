@@ -1,15 +1,15 @@
 "use client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Mic, Square, Volume2, Trash2, BookText, ArrowRight, RotateCcw, X, Check } from "lucide-react";
+import { Mic, Square, Volume2, Trash2, BookText, ArrowRight, RotateCcw, X, Check, Play, Repeat } from "lucide-react";
 import { request, apiBase, useRemote, type Material } from "@/lib/api";
 import { accessToken } from "@/lib/auth";
-import { blobToWav } from "@/lib/wav";
+import { blobToWav, sliceWav } from "@/lib/wav";
 import { liveMarks, type LiveMark } from "@/lib/live-align";
 import { PageHeading, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
-type Token = { i: number; text: string; status: "idle" | "ok" | "wrong" | "missed" | "mispronounced" | "unrated" | "skip"; heard: string };
+type Token = { i: number; text: string; status: "idle" | "ok" | "wrong" | "missed" | "mispronounced" | "unrated" | "skip"; heard: string; start?: number; end?: number };
 type Sentence = { i: number; tokens: Token[]; has_errors: boolean };
 type Attempt = { id: string; transcript: string; accuracy: number; assessment?: "pronunciation" | "transcript"; correct: number; total: number };
 type Reading = { id: string; level: string; accent: string; filename: string | null; created_at: string; sentences: Sentence[];
@@ -44,6 +44,10 @@ export default function ReadingPage() {
   const [notice, setNotice] = useState("");
   const liveSupported = useSyncExternalStore(() => () => {}, () => !!recognitionClass(), () => false);
   // Only read after hydration: the checkbox renders solely when `liveSupported`, which is false on the server.
+  // The student's own recording stays in this tab only; the server never stores it.
+  const [own, setOwn] = useState<{ attempt: string; wav: Blob }>();
+  const [picked, setPicked] = useState<number>();
+  const playback = useRef(0);
   const [liveOn, setLiveOn] = useState(() => {
     try { return JSON.parse(localStorage.getItem(prefsKey) || "{}").live !== false; } catch { return true; }
   });
@@ -108,25 +112,55 @@ export default function ReadingPage() {
     forgetAudio();
   }, []);
 
-  async function play(reading: Reading, query: string) {
-    setNotice("");
+  async function reference(reading: Reading, query: string) {
     const key = `${reading.id}?${query}`;
-    try {
-      let url = cache.current.get(key);
-      if (!url) {
-        setLoadingAudio(query);
+    let url = cache.current.get(key);
+    if (!url) {
+      setLoadingAudio(query);
+      try {
         const response = await fetch(`${apiBase}/v1/readings/${reading.id}/audio?${query}`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
         if (!response.ok) throw new Error("audio");
         url = URL.createObjectURL(await response.blob());
         cache.current.set(key, url);
-      }
-      const element = player.current;
-      if (!element) return;
-      element.pause(); element.src = url;
-      await element.play();
-    } catch { setNotice("Nie udało się odtworzyć wymowy. Spróbuj ponownie za chwilę."); }
-    finally { setLoadingAudio(""); }
+      } finally { setLoadingAudio(""); }
+    }
+    return url;
   }
+  async function mine(token?: Token) {
+    if (!own) throw new Error("recording");
+    const key = `own:${own.attempt}:${token?.i ?? "all"}`;
+    let url = cache.current.get(key);
+    if (!url) {
+      url = URL.createObjectURL(token ? await sliceWav(own.wav, token.start ?? 0, token.end ?? 0) : own.wav);
+      cache.current.set(key, url);
+    }
+    return url;
+  }
+  /** Plays the sounds one after another; starting anything else cancels the rest. */
+  async function playAll(...sources: (() => Promise<string>)[]) {
+    const run = ++playback.current;
+    clearTimeout(hover.current); player.current?.pause(); setNotice("");
+    try {
+      for (const source of sources) {
+        const url = await source();
+        const element = player.current;
+        if (!element || run !== playback.current) return;
+        element.src = url;
+        const finished = new Promise<void>(resolve => { element.onended = () => resolve(); element.onpause = () => resolve(); });
+        await element.play();
+        await finished;
+        if (run !== playback.current) return;
+      }
+    } catch { if (run === playback.current) setNotice("Nie udało się odtworzyć dźwięku. Spróbuj ponownie za chwilę."); }
+  }
+  const play = (reading: Reading, query: string) => playAll(() => reference(reading, query));
+  const canReplay = (token: Token) => !!own && own.attempt === reading?.attempt?.id && token.start !== undefined && token.end !== undefined;
+  function pick(token: Token) {
+    if (!reading || recording) return;
+    setPicked(token.i);
+    void (canReplay(token) ? playAll(() => mine(token), () => reference(reading, `word=${token.i}`)) : play(reading, `word=${token.i}`));
+  }
+  function forgetRecording() { setOwn(undefined); setPicked(undefined); }
 
   function intent(token: Token) {
     if (!reading || recording) return;
@@ -138,7 +172,7 @@ export default function ReadingPage() {
     e.preventDefault(); setBusy(true); setError(""); setNotice(""); player.current?.pause();
     try {
       const created = await request<Reading>("/v1/readings", { method: "POST", body: JSON.stringify({ document_id: document, level, accent }) });
-      forgetAudio(); setReading(created); past.reload();
+      forgetAudio(); forgetRecording(); setReading(created); past.reload();
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się przygotować tekstu."); }
     finally { setBusy(false); }
   }
@@ -147,7 +181,7 @@ export default function ReadingPage() {
     setBusy(true); setError(""); setNotice("");
     try {
       const detail = await request<Reading>(`/v1/readings/${summary.id}`);
-      forgetAudio(); setReading(detail); setLevel(detail.level); setAccent(detail.accent);
+      forgetAudio(); forgetRecording(); setReading(detail); setLevel(detail.level); setAccent(detail.accent);
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się otworzyć tekstu."); }
     finally { setBusy(false); }
   }
@@ -157,7 +191,7 @@ export default function ReadingPage() {
     setError("");
     try {
       await request<void>(`/v1/readings/${summary.id}`, { method: "DELETE" });
-      if (reading?.id === summary.id) { setReading(undefined); forgetAudio(); }
+      if (reading?.id === summary.id) { setReading(undefined); forgetAudio(); forgetRecording(); }
       past.reload();
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się usunąć tekstu."); }
   }
@@ -170,7 +204,7 @@ export default function ReadingPage() {
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
     catch { setNotice("Brak zgody na mikrofon. Zezwól na niego w przeglądarce, aby czytać na głos."); return; }
-    player.current?.pause(); clearTimeout(hover.current);
+    playback.current++; player.current?.pause(); clearTimeout(hover.current); setPicked(undefined);
     discard.current = false; chunks.current = [];
     const media = new MediaRecorder(stream);
     media.ondataavailable = event => { if (event.data.size) chunks.current.push(event.data); };
@@ -195,7 +229,7 @@ export default function ReadingPage() {
     try {
       const wav = await blobToWav(blob);
       const result = await request<Reading>(`/v1/readings/${reading.id}/attempts`, { method: "POST", body: wav, headers: { "Content-Type": "audio/wav" } });
-      setReading(result); past.reload();
+      setReading(result); setOwn(result.attempt ? { attempt: result.attempt.id, wav } : undefined); past.reload();
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się sprawdzić czytania."); }
     finally { setChecking(false); setLive(undefined); }
   }
@@ -210,6 +244,7 @@ export default function ReadingPage() {
     return "Nie usłyszano tego słowa";
   };
   const cursor = recording && live ? sentences?.flatMap(sentence => sentence.tokens).find(token => token.status === "idle")?.i : undefined;
+  const chosen = sentences?.flatMap(sentence => sentence.tokens).find(token => token.i === picked);
   const matchClass = !live && attempt?.assessment === "pronunciation" ? "rword good" : "rword recognized";
   const unrated = !!attempt && !live && !!reading?.sentences.some(sentence => sentence.tokens.some(token => token.status === "unrated"));
   const wrongCount = attempt ? attempt.total - attempt.correct : 0;
@@ -234,10 +269,16 @@ export default function ReadingPage() {
             {attempt && !live && <button type="button" className={sentence.has_errors ? "speak-sentence bad" : "speak-sentence"} aria-label={`Posłuchaj całego zdania ${sentence.i + 1}`} title="Posłuchaj całego zdania" onClick={() => void play(reading, `sentence=${sentence.i}`)}><Volume2 size={14}/></button>}
             {sentence.tokens.map(token => token.status === "wrong" || token.status === "missed" || token.status === "mispronounced" ?
               <button type="button" key={token.i} className="rword bad" aria-label={`${token.text} — ${wordFeedback(token)}. Posłuchaj wymowy`}
-                onMouseEnter={() => intent(token)} onMouseLeave={() => clearTimeout(hover.current)} onClick={() => { clearTimeout(hover.current); if (!recording) void play(reading, `word=${token.i}`); }}>
-                {token.text}<span className="rtip" role="tooltip">{wordFeedback(token)}<small>{loadingAudio === `word=${token.i}` ? "Pobieram wymowę…" : "Wymowa wzorcowa — kliknij, aby powtórzyć"}</small></span></button>
+                onMouseEnter={() => intent(token)} onMouseLeave={() => clearTimeout(hover.current)} onClick={() => pick(token)}>
+                {token.text}<span className="rtip" role="tooltip">{wordFeedback(token)}<small>{loadingAudio === `word=${token.i}` ? "Pobieram wymowę…" : canReplay(token) ? "Kliknij: najpierw Ty, potem wzór" : "Wymowa wzorcowa — kliknij, aby powtórzyć"}</small></span></button>
+              : !live && canReplay(token) ? <button type="button" key={token.i} className={`${token.status === "ok" ? matchClass : "rword recognized"} replay`} aria-label={`${token.text} — porównaj swoją wymowę ze wzorem`} onClick={() => pick(token)}>{token.text}</button>
               : <span key={token.i} className={token.status === "unrated" ? "rword recognized" : token.status === "ok" ? matchClass : token.i === cursor ? "rword current" : "rword"}>{token.text}</span>).reduce<React.ReactNode[]>((all, node, i) => i ? [...all, " ", node] : [node], [])}
 {" "}</span>)}</div>
+          {chosen && !live && <div className="compare" role="group" aria-label={`Porównanie słowa ${chosen.text}`}><strong>{chosen.text}</strong>
+            {canReplay(chosen) ? <><Button type="button" variant="secondary" onClick={() => void playAll(() => mine(chosen))}><Play size={15}/>Moje nagranie</Button>
+              <Button type="button" variant="secondary" onClick={() => void play(reading, `word=${chosen.i}`)}><Volume2 size={15}/>Wzór</Button>
+              <Button type="button" onClick={() => pick(chosen)}><Repeat size={15}/>Porównaj</Button></>
+              : <><Button type="button" variant="secondary" onClick={() => void play(reading, `word=${chosen.i}`)}><Volume2 size={15}/>Wzór</Button><small>{own ? "Tego słowa nie znaleźliśmy w Twoim nagraniu. Odsłuchaj całość poniżej." : "Aby usłyszeć siebie, przeczytaj tekst ponownie."}</small></>}</div>}
           <div className="composer"><div className="record-row">{recording ? <><Button type="button" variant="destructive" onClick={() => stop()}><Square size={16}/>Zakończ czytanie · {seconds}s</Button><Button type="button" variant="ghost" aria-label="Anuluj nagranie" onClick={() => stop(true)}><X size={16}/></Button></> :
             <Button type="button" disabled={busy || checking} onClick={() => void startRecording()}>{attempt ? <RotateCcw size={17}/> : <Mic size={17}/>}{checking ? "Sprawdzamy…" : attempt ? "Czytaj ponownie" : "Zacznij czytać"}</Button>}
             <span className="muted record-hint" role="status">{recording ? (live ? `Czytaj na głos — słowa podświetlą się na bieżąco (maks. ${MAX_SECONDS} s)` : `Czytaj na głos (maks. ${MAX_SECONDS} s)`) : checking ? "Dokładnie sprawdzamy nagranie…" : attempt ? "" : "Naciśnij i przeczytaj cały tekst"}</span></div></div>
@@ -245,6 +286,9 @@ export default function ReadingPage() {
             <p className="reading-legend"><span className={matchClass}>{attempt.assessment === "pronunciation" ? "dobra wymowa" : "zgodne z tekstem"}</span>{unrated && <span className="rword recognized">bez oceny wymowy</span>}<span className="rword bad-legend">do poprawy{wrongCount ? ` (${wrongCount})` : ""}</span></p>
             {attempt.assessment !== "pronunciation" && <p className="muted">Ten wynik pokazuje zgodność rozpoznanych słów z tekstem. Oceny wymowy nie udało się wykonać, więc źle wymówione słowa mogły zostać pominięte.</p>}
             {wrongCount === 0 ? <p className="no-mistakes"><Check size={15}/>{attempt.assessment === "pronunciation" ? "Nie wykryliśmy błędów wymowy." : "Wszystkie rozpoznane słowa zgadzają się z tekstem."}</p> : <p className="muted">Najedź na czerwone słowo, aby usłyszeć wymowę wzorcową. Ikona głośnika przy zdaniu odtworzy całe zdanie.</p>}
+            {own?.attempt === attempt.id && <div className="own-recording"><Button type="button" variant="secondary" disabled={recording} onClick={() => void playAll(() => mine())}><Play size={15}/>Odsłuchaj całe swoje nagranie</Button>
+              <Button type="button" variant="ghost" onClick={() => { playback.current++; player.current?.pause(); }}><Square size={14}/>Stop</Button>
+              <small>Kliknij dowolne podświetlone słowo, aby usłyszeć najpierw siebie, a potem wzór. Nagrania nie zapisujemy: zniknie po zamknięciu lub odświeżeniu strony.</small></div>}
             <details className="reading-heard"><summary>Co usłyszał program</summary><p>{attempt.transcript}</p></details></div>}
         </>}
       </Card></div>}

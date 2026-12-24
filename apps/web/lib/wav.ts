@@ -20,3 +20,14 @@ export async function blobToWav(blob: Blob, sampleRate = 16000): Promise<Blob> {
     return new Blob([buffer], { type: "audio/wav" });
   } finally { void context.close(); }
 }
+
+/** Cuts a stretch (in seconds) out of a WAV made by `blobToWav`. */
+export async function sliceWav(wav: Blob, start: number, end: number): Promise<Blob> {
+  const header = await wav.slice(0, 44).arrayBuffer();
+  const view = new DataView(header);
+  const rate = view.getUint32(28, true), size = wav.size - 44;
+  const at = (seconds: number) => Math.min(size, Math.max(0, Math.floor(seconds * rate / 2) * 2));
+  const length = Math.max(0, at(end) - at(start));
+  view.setUint32(4, 36 + length, true); view.setUint32(40, length, true);
+  return new Blob([header, wav.slice(44 + at(start), 44 + at(start) + length)], { type: "audio/wav" });
+}

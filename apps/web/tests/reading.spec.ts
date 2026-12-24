@@ -120,3 +120,52 @@ test("podświetlanie na żywo można wyłączyć", async ({ page }) => {
   await page.reload();
   await expect(page.getByLabel("Podświetlaj słowa na żywo")).not.toBeChecked();
 });
+
+test("po czytaniu można odsłuchać siebie i porównać słowo ze wzorem", async ({ page }) => {
+  // Record every sound the page plays, and give the test-mode result the word times a real check returns.
+  await page.addInitScript(() => {
+    const played: number[] = []; Object.assign(window, { played });
+    const original = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () { this.addEventListener("loadedmetadata", () => played.push(this.duration), { once: true }); return original.call(this); };
+  });
+  await page.route("**/v1/readings/*/attempts", async route => {
+    const response = await route.fetch(); const body = await response.json();
+    Object.assign(body.sentences[0].tokens[0], { status: "mispronounced", start: 0.2, end: 0.7 });
+    Object.assign(body.sentences[0].tokens[1], { start: 0.7, end: 1.1 });
+    await route.fulfill({ response, json: body });
+  });
+  const played = () => page.evaluate(() => (window as unknown as { played: number[] }).played.map(x => Math.round(x * 10) / 10));
+  await page.goto("/logowanie");
+  await page.getByLabel("Email", { exact:true }).fill(`czytanie-own-${Date.now()}-${test.info().project.name}@example.test`);
+  await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
+  await goTo(page, "Materiały");
+  await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({ name:"notes.txt", mimeType:"text/plain", buffer:Buffer.from("Learning English makes technical discussions easier.") });
+  await expect(page.getByText("Materiał jest gotowy. Możesz rozpocząć dyktando.")).toBeVisible({ timeout:30000 });
+  await goTo(page, "Czytanie");
+  await page.getByRole("combobox").first().selectOption({ label:"notes.txt" });
+  await page.getByRole("button", { name:"Przygotuj tekst" }).click();
+  await page.getByRole("button", { name:"Zacznij czytać" }).click();
+  await page.waitForTimeout(1800);
+  await page.getByRole("button", { name:/Zakończ czytanie/ }).click();
+  await expect(page.getByText(/Nagrania nie zapisujemy/)).toBeVisible({ timeout:30000 });
+
+  const reference = page.waitForResponse(r => r.url().includes("/audio?word=1") && r.status() === 200);
+  await page.getByRole("button", { name:/^English — porównaj/ }).click();
+  await expect(page.getByRole("group", { name:"Porównanie słowa English" })).toBeVisible();
+  await reference; // the student first, then the model voice
+  await expect.poll(async () => (await played()).length).toBe(2);
+  expect((await played())[0]).toBe(0.4);
+  await page.getByRole("button", { name:/^Learning — Wymowa do poprawy/ }).click();
+  const panel = page.getByRole("group", { name:"Porównanie słowa Learning" });
+  await panel.getByRole("button", { name:"Moje nagranie" }).click();
+  await expect.poll(async () => (await played()).at(-1)).toBe(0.5);
+  await page.getByRole("button", { name:"Odsłuchaj całe swoje nagranie" }).click();
+  await expect.poll(async () => (await played()).at(-1)!).toBeGreaterThan(1.2);
+  await page.getByRole("button", { name:"Stop", exact:true }).click();
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", await page.locator("body").evaluate(el => el.clientWidth));
+  await page.screenshot({ path:"/shots/own-" + test.info().project.name + ".png", fullPage:true }).catch(() => undefined);
+
+  // Reopening the text later has no recording to play, only the model voice.
+  await page.getByRole("button", { name:"Otwórz" }).first().click();
+  await expect(page.getByText(/Nagrania nie zapisujemy/)).toHaveCount(0);
+});

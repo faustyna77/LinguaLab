@@ -14,7 +14,7 @@ def frames(phones):
 
 
 def flagged(phones, spoken, accent="us"):
-    return [None if s is None else s > p.THRESHOLD for s in p.score_words(frames(phones.split()), spoken, accent)]
+    return [None if s is None else s > p.THRESHOLD for s, _, _ in p.score_words(frames(phones.split()), spoken, accent)]
 
 
 def test_correct_sounds_pass_and_a_wrong_sound_is_flagged():
@@ -34,3 +34,8 @@ def test_unknown_words_are_not_judged():
 def test_unreadable_audio_is_reported_as_unavailable():
     with pytest.raises(p.Unavailable):
         p.assess(b"not a wav", ["she"], "us")
+
+
+def test_words_are_located_in_order_so_they_can_be_replayed():
+    times = [(start, end) for _, start, end in p.score_words(frames("SH IY TH AO T".split()), ["she", "thought"], "us")]
+    assert times[0][0] < times[0][1] <= times[1][1] and times[0][0] < times[1][0] < times[1][1]

@@ -47,16 +47,16 @@ def align(expected: list[str], heard: list[str]) -> list[dict]:
         elif tag in ("replace", "delete"):
             for offset, _ in enumerate(expected[i1:i2]):
                 if j1 + offset < j2:
-                    result.append({"type": "substitution", "actual": heard[j1 + offset]})
+                    result.append({"type": "substitution", "actual": heard[j1 + offset], "at": j1 + offset})
                 else:
                     result.append({"type": "deletion", "actual": ""})
     return result
 
 
-def check(text: str, transcript: str, sounds: list[bool | None] | None = None) -> dict:
+def check(text: str, transcript: str, sounds: list[pronunciation.Sound] | None = None) -> dict:
     """Marks every token right or wrong by aligning what the student said with the passage.
 
-    `sounds` holds the acoustic verdict per transcript word (True: needs practice, None: could not be judged)."""
+    `sounds` holds the acoustic verdict per transcript word with its place in the recording."""
     tokens = [token for sentence in sentences_of(text) for token in sentence]
     spans = [words(token) for token in tokens]
     flat = [word for span in spans for word in span]
@@ -72,12 +72,15 @@ def check(text: str, transcript: str, sounds: list[bool | None] | None = None) -
         ops = outcome[cursor:cursor + len(span)]
         cursor += len(span)
         if all(op["type"] == "equal" for op in ops):
-            verdicts = [sounds[op["at"]] for op in ops] if sounds else [False]
+            verdicts = [sounds[op["at"]].needs_practice for op in ops] if sounds else [False]
             status = "mispronounced" if any(verdicts) else "unrated" if None in verdicts else "ok"
             marks.append({"status": status, "heard": ""})
         else:
             heard = " ".join(op["actual"] for op in ops if op["type"] == "substitution")
             marks.append({"status": "wrong" if heard else "missed", "heard": heard})
+        spoken = [sounds[op["at"]] for op in ops if "at" in op] if sounds else []
+        if spoken and all(sound.start is not None for sound in spoken):
+            marks[-1] |= {"start": spoken[0].start, "end": spoken[-1].end}
     correct = sum(m["status"] in ("ok", "unrated") for m in marks)
     total = sum(m["status"] != "skip" for m in marks)
     return {"tokens": marks, "correct": correct, "total": total}
