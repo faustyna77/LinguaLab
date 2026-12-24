@@ -28,9 +28,10 @@ VOWELS = {"AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW"
 RATE = 16000
 HOP = 320
 LOW = -1e9
-# Logistic weights and threshold fitted on speechocean762 (word scores given by human raters).
+# Weights fitted on speechocean762 (word scores by human raters); the threshold is stricter than that fit, chosen on
+# recordings of 34 Polish speakers (Speech Accent Archive): 13% of their words flagged, 6% for native speakers.
 WEIGHTS = np.array([-0.031, -0.47, 0.058, 1.641, -3.37])
-THRESHOLD = -1.2
+THRESHOLD = -2.0
 # Rough letter sounds, used only to keep the alignment in step over words missing from the dictionary.
 LETTERS = {"a": "AE", "b": "B", "c": "K", "d": "D", "e": "EH", "f": "F", "g": "G", "h": "HH", "i": "IH", "j": "JH",
     "k": "K", "l": "L", "m": "M", "n": "N", "o": "AA", "p": "P", "q": "K", "r": "R", "s": "S", "t": "T", "u": "AH",
