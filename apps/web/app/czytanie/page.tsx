@@ -117,8 +117,9 @@ export default function ReadingPage() {
     let url = cache.current.get(key);
     if (!url) {
       setLoadingAudio(query);
+      // `v` skips copies browsers cached (for a day) before the server corrected the length in the sound header.
       try {
-        const response = await fetch(`${apiBase}/v1/readings/${reading.id}/audio?${query}`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
+        const response = await fetch(`${apiBase}/v1/readings/${reading.id}/audio?${query}&v=2`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
         if (!response.ok) throw new Error("audio");
         url = URL.createObjectURL(await response.blob());
         cache.current.set(key, url);
@@ -146,9 +147,9 @@ export default function ReadingPage() {
         const element = player.current;
         if (!element || run !== playback.current) return;
         element.src = url;
-        const finished = new Promise<void>(resolve => { element.onended = () => resolve(); element.onpause = () => resolve(); });
         await element.play();
-        await finished;
+        // Listen only now: the pause event of the sound interrupted above arrives late and must not end this one.
+        if (!element.paused) await new Promise<void>(resolve => { element.onended = () => resolve(); element.onpause = () => resolve(); });
         if (run !== playback.current) return;
       }
     } catch { if (run === playback.current) setNotice("Nie udało się odtworzyć dźwięku. Spróbuj ponownie za chwilę."); }
@@ -276,9 +277,9 @@ export default function ReadingPage() {
 {" "}</span>)}</div>
           {chosen && !live && <div className="compare" role="group" aria-label={`Porównanie słowa ${chosen.text}`}><strong>{chosen.text}</strong>
             {canReplay(chosen) ? <><Button type="button" variant="secondary" onClick={() => void playAll(() => mine(chosen))}><Play size={15}/>Moje nagranie</Button>
-              <Button type="button" variant="secondary" onClick={() => void play(reading, `word=${chosen.i}`)}><Volume2 size={15}/>Wzór</Button>
+              <Button type="button" variant="secondary" onClick={() => void play(reading, `word=${chosen.i}`)}><Volume2 size={15}/>{loadingAudio === `word=${chosen.i}` ? "Pobieram…" : "Wzór"}</Button>
               <Button type="button" onClick={() => pick(chosen)}><Repeat size={15}/>Porównaj</Button></>
-              : <><Button type="button" variant="secondary" onClick={() => void play(reading, `word=${chosen.i}`)}><Volume2 size={15}/>Wzór</Button><small>{own ? "Tego słowa nie znaleźliśmy w Twoim nagraniu. Odsłuchaj całość poniżej." : "Aby usłyszeć siebie, przeczytaj tekst ponownie."}</small></>}</div>}
+              : <><Button type="button" variant="secondary" onClick={() => void play(reading, `word=${chosen.i}`)}><Volume2 size={15}/>{loadingAudio === `word=${chosen.i}` ? "Pobieram…" : "Wzór"}</Button><small>{own ? "Tego słowa nie znaleźliśmy w Twoim nagraniu. Odsłuchaj całość poniżej." : "Aby usłyszeć siebie, przeczytaj tekst ponownie."}</small></>}</div>}
           <div className="composer"><div className="record-row">{recording ? <><Button type="button" variant="destructive" onClick={() => stop()}><Square size={16}/>Zakończ czytanie · {seconds}s</Button><Button type="button" variant="ghost" aria-label="Anuluj nagranie" onClick={() => stop(true)}><X size={16}/></Button></> :
             <Button type="button" disabled={busy || checking} onClick={() => void startRecording()}>{attempt ? <RotateCcw size={17}/> : <Mic size={17}/>}{checking ? "Sprawdzamy…" : attempt ? "Czytaj ponownie" : "Zacznij czytać"}</Button>}
             <span className="muted record-hint" role="status">{recording ? (live ? `Czytaj na głos — słowa podświetlą się na bieżąco (maks. ${MAX_SECONDS} s)` : `Czytaj na głos (maks. ${MAX_SECONDS} s)`) : checking ? "Dokładnie sprawdzamy nagranie…" : attempt ? "" : "Naciśnij i przeczytaj cały tekst"}</span></div></div>

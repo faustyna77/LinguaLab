@@ -1,4 +1,6 @@
+import io
 import json
+import wave
 import httpx
 import pytest
 from openai import OpenAI
@@ -123,3 +125,15 @@ def test_empty_and_overlong_generated_sentences_rejected(monkeypatch):
     monkeypatch.setattr(adapter,"text",lambda *args:"word "*40)
     with pytest.raises(ValueError):
         adapter.sentence("Context.","B1")
+
+
+def test_streamed_voice_gets_a_header_with_its_real_length():
+    sound = b"\x01\x00" * 2400
+    header = (b"RIFF\x24\x00\xff\x7fWAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\xc0\x5d\x00\x00\x80\xbb\x00\x00\x02\x00\x10\x00"
+              b"data\x00\x00\xff\x7f")
+    adapter = AI(config(), cloudflare_transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, headers={"Content-Type": "audio/wav"}, content=header + sound)))
+    content, _ = adapter.audio("Artificial", "gb")
+    assert int.from_bytes(content[4:8], "little") == len(content) - 8
+    with wave.open(io.BytesIO(content)) as wav:
+        assert wav.getnframes() == 2400 and wav.readframes(2400) == sound

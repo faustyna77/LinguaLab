@@ -159,6 +159,17 @@ test("po czytaniu można odsłuchać siebie i porównać słowo ze wzorem", asyn
   const panel = page.getByRole("group", { name:"Porównanie słowa Learning" });
   await panel.getByRole("button", { name:"Moje nagranie" }).click();
   await expect.poll(async () => (await played()).at(-1)).toBe(0.5);
+  // The model voice plays on its own, also when it interrupts another sound; "Porównaj" always starts with the student.
+  const before = (await played()).length;
+  await panel.getByRole("button", { name:"Wzór" }).click();
+  await expect.poll(async () => (await played()).length).toBe(before + 1);
+  expect((await played()).at(-1)).not.toBe(0.5);
+  await panel.getByRole("button", { name:"Porównaj" }).click();
+  await expect.poll(async () => (await played()).length).toBe(before + 2);
+  await page.waitForTimeout(150);
+  expect(await played()).toHaveLength(before + 2); // the student is still being played
+  expect((await played()).at(-1)).toBe(0.5);
+  await expect.poll(async () => (await played()).length).toBe(before + 3);
   await page.getByRole("button", { name:"Odsłuchaj całe swoje nagranie" }).click();
   await expect.poll(async () => (await played()).at(-1)!).toBeGreaterThan(1.2);
   await page.getByRole("button", { name:"Stop", exact:true }).click();

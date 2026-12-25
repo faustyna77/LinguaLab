@@ -24,6 +24,19 @@ VOICES = [
 VOICE_IDS = {voice["id"]: voice for voice in VOICES}
 
 
+def sized_wav(data: bytearray) -> bytes:
+    """The voice is streamed, so its header claims about 2 GB (12 hours) of sound; write the real sizes for strict players."""
+    position = 12
+    while position + 8 <= len(data):
+        if data[position:position + 4] == b"data":
+            data[position + 4:position + 8] = (len(data) - position - 8).to_bytes(4, "little")
+            data[4:8] = (len(data) - 8).to_bytes(4, "little")
+            break
+        size = int.from_bytes(data[position + 4:position + 8], "little")
+        position += 8 + size + size % 2
+    return bytes(data)
+
+
 class CloudflareAI:
     def __init__(self, cfg: Settings, transport=None):
         self.cfg = cfg
@@ -48,7 +61,7 @@ class CloudflareAI:
         if audio:
             if not data or not bytes(data).startswith(b"RIFF"):
                 raise ProviderUnavailable("Dostawca nie zwrócił prawidłowego audio WAV.")
-            return bytes(data), "audio/wav"
+            return sized_wav(data), "audio/wav"
         if "json" not in mime:
             raise ProviderUnavailable("Dostawca AI zwrócił nieprawidłową odpowiedź.")
         try:
