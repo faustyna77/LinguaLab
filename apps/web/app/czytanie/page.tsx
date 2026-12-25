@@ -18,15 +18,24 @@ type Summary = { id: string; filename: string | null; level: string; accent: str
 // A beginner needs roughly a minute for 70 words; 80 s of 16 kHz mono WAV stays below the 3 MB upload limit.
 const MAX_SECONDS = 80;
 const prefsKey = "lingualab-reading-prefs";
-// The browser's own speech recogniser (Chrome, Edge, Safari) gives interim words while the student is still reading.
+// The browser's own speech recogniser (Chrome, Edge) gives interim words while the student is still reading.
 type Recognition = { lang: string; continuous: boolean; interimResults: boolean; start(): void; stop(): void;
   onresult: ((event: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null; onend: (() => void) | null; onerror: ((event: { error: string }) => void) | null };
+// Safari (and every iOS browser) mutes the recording as soon as its speech recogniser starts, so only the first words would be saved.
+const recogniserMutesRecording = () => /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
 function recognitionClass(): (new () => Recognition) | undefined {
-  if (typeof window === "undefined") return undefined;
+  if (typeof window === "undefined" || recogniserMutesRecording()) return undefined;
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
   return w.SpeechRecognition || w.webkitSpeechRecognition;
 }
 const HOVER_DELAY = 350;
+// The student's latest recordings by attempt id: kept in this tab only (never on the server), so reopening a text can still play them.
+const recordings = new Map<string, Blob>();
+const MAX_RECORDINGS = 5;
+function keepRecording(attempt: string, wav: Blob) {
+  recordings.set(attempt, wav);
+  if (recordings.size > MAX_RECORDINGS) recordings.delete(recordings.keys().next().value!);
+}
 
 export default function ReadingPage() {
   const materials = useRemote<Material[]>("/v1/documents");
@@ -43,8 +52,8 @@ export default function ReadingPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const liveSupported = useSyncExternalStore(() => () => {}, () => !!recognitionClass(), () => false);
+  const liveBlocked = useSyncExternalStore(() => () => {}, recogniserMutesRecording, () => false);
   // Only read after hydration: the checkbox renders solely when `liveSupported`, which is false on the server.
-  // The student's own recording stays in this tab only; the server never stores it.
   const [own, setOwn] = useState<{ attempt: string; wav: Blob }>();
   const [picked, setPicked] = useState<number>();
   const playback = useRef(0);
@@ -182,7 +191,10 @@ export default function ReadingPage() {
     setBusy(true); setError(""); setNotice("");
     try {
       const detail = await request<Reading>(`/v1/readings/${summary.id}`);
-      forgetAudio(); forgetRecording(); setReading(detail); setLevel(detail.level); setAccent(detail.accent);
+      forgetAudio(); forgetRecording(); setReading(detail);
+      const wav = detail.attempt && recordings.get(detail.attempt.id);
+      if (detail.attempt && wav) setOwn({ attempt: detail.attempt.id, wav });
+      setLevel(detail.level); setAccent(detail.accent);
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się otworzyć tekstu."); }
     finally { setBusy(false); }
   }
@@ -214,6 +226,9 @@ export default function ReadingPage() {
       stopLive();
       if (discard.current) setLive(undefined); else void check(new Blob(chunks.current, { type: media.mimeType }));
     };
+    stream.getAudioTracks().forEach(track => { track.onmute = () => {
+      if (media.state === "recording") setNotice("Przeglądarka wyciszyła mikrofon, więc dalsza część może się nie nagrać. Zakończ i przeczytaj tekst ponownie.");
+    }; });
     recorder.current = media; media.start(); setRecording(true); setSeconds(0);
     if (reading) startLive(reading);
     let elapsed = 0;
@@ -230,6 +245,7 @@ export default function ReadingPage() {
     try {
       const wav = await blobToWav(blob);
       const result = await request<Reading>(`/v1/readings/${reading.id}/attempts`, { method: "POST", body: wav, headers: { "Content-Type": "audio/wav" } });
+      if (result.attempt) keepRecording(result.attempt.id, wav);
       setReading(result); setOwn(result.attempt ? { attempt: result.attempt.id, wav } : undefined); past.reload();
     } catch (e) { setError(e instanceof Error ? e.message : "Nie udało się sprawdzić czytania."); }
     finally { setChecking(false); setLive(undefined); }
@@ -259,6 +275,7 @@ export default function ReadingPage() {
         <Button type="submit" disabled={busy || recording || checking || !document} className="full-width">{busy ? "Przygotowujemy…" : reading ? "Nowy tekst" : "Przygotuj tekst"}<ArrowRight size={16}/></Button></form>
       {liveSupported && <div className="live-toggle"><label className="live-check"><input type="checkbox" checked={liveOn} disabled={recording || checking} onChange={e => chooseLive(e.target.checked)}/>Podświetlaj słowa na żywo</label>
         <small>Używa rozpoznawania mowy przeglądarki, więc dźwięk jest wtedy wysyłany do jej dostawcy (np. Google w Chrome). Podświetlenie na żywo pokazuje rozpoznane słowa. Wynik pojawi się po nagraniu.</small></div>}
+      {liveBlocked && <p className="muted live-toggle"><small>W tej przeglądarce słowa podświetlą się dopiero po nagraniu, bo podświetlanie na żywo wycisza w niej mikrofon. Na żywo działa w Chrome i Edge na komputerze oraz na Androidzie.</small></p>}
       {ready.length === 0 && <p className="muted reading-empty">Najpierw dodaj i przetwórz materiał w zakładce Materiały.</p>}
       <div className="tip"><Mic size={20}/><p>Czytaj wyraźnie, w swoim tempie. Po nagraniu sprawdzamy brzmienie każdego słowa: czerwone warto powtórzyć. Ocena jest automatyczna i czasem się myli.</p></div></Card>
       <Card className="practice-card reading-card">
@@ -290,6 +307,7 @@ export default function ReadingPage() {
             {own?.attempt === attempt.id && <div className="own-recording"><Button type="button" variant="secondary" disabled={recording} onClick={() => void playAll(() => mine())}><Play size={15}/>Odsłuchaj całe swoje nagranie</Button>
               <Button type="button" variant="ghost" onClick={() => { playback.current++; player.current?.pause(); }}><Square size={14}/>Stop</Button>
               <small>Kliknij dowolne podświetlone słowo, aby usłyszeć najpierw siebie, a potem wzór. Nagrania nie zapisujemy: zniknie po zamknięciu lub odświeżeniu strony.</small></div>}
+            {own?.attempt !== attempt.id && <div className="own-recording"><small>Tego nagrania już nie ma, bo go nie zapisujemy. Naciśnij „Czytaj ponownie”, aby odsłuchać siebie i porównać słowa ze wzorem.</small></div>}
             <details className="reading-heard"><summary>Co usłyszał program</summary><p>{attempt.transcript}</p></details></div>}
         </>}
       </Card></div>}

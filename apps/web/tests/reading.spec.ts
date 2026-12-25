@@ -1,6 +1,11 @@
 import { test, expect } from "@playwright/test";
 import { goTo } from "./nav";
 
+// Live highlighting is off in Safari and on iOS, and the "mobile" project introduces itself as an iPhone.
+const asAgent = (agent: string) => `Object.defineProperty(navigator, "userAgent", { get: () => ${JSON.stringify(agent)} })`;
+const asChrome = { content: asAgent("Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36") };
+const asSafari = { content: asAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15") };
+
 test("czytanie na głos: podświetlenie słów, wymowa wzorcowa po najechaniu i usuwanie", async ({ page }) => {
   const email = `czytanie-${Date.now()}-${test.info().project.name}@example.test`;
   await page.goto("/logowanie");
@@ -53,6 +58,7 @@ test("czytanie na głos: podświetlenie słów, wymowa wzorcowa po najechaniu i 
 });
 
 test("czytanie na żywo: słowa podświetlają się w trakcie, a dokładny wynik zastępuje podgląd", async ({ page }) => {
+  await page.addInitScript(asChrome);
   // Stand-in for the browser's speech recogniser: the test decides what it "hears".
   await page.addInitScript(() => {
     class FakeRecognition {
@@ -107,6 +113,7 @@ test("czytanie na żywo: słowa podświetlają się w trakcie, a dokładny wynik
 });
 
 test("podświetlanie na żywo można wyłączyć", async ({ page }) => {
+  await page.addInitScript(asChrome);
   await page.addInitScript(() => {
     class Stub { start() { /* never listens */ } stop() { /* nothing to stop */ } }
     Object.assign(window, { SpeechRecognition: Stub, webkitSpeechRecognition: Stub });
@@ -176,7 +183,40 @@ test("po czytaniu można odsłuchać siebie i porównać słowo ze wzorem", asyn
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", await page.locator("body").evaluate(el => el.clientWidth));
   await page.screenshot({ path:"/shots/own-" + test.info().project.name + ".png", fullPage:true }).catch(() => undefined);
 
-  // Reopening the text later has no recording to play, only the model voice.
+  // Reopening the text, also after visiting another page, still has the recording; reloading the page drops it.
   await page.getByRole("button", { name:"Otwórz" }).first().click();
-  await expect(page.getByText(/Nagrania nie zapisujemy/)).toHaveCount(0);
+  await expect(page.getByRole("group", { name:/Porównanie słowa/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name:"Odsłuchaj całe swoje nagranie" })).toBeVisible();
+  await goTo(page, "Materiały");
+  await goTo(page, "Czytanie");
+  await page.getByRole("button", { name:"Otwórz" }).first().click();
+  await expect(page.getByRole("button", { name:"Odsłuchaj całe swoje nagranie" })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name:"Otwórz" }).first().click();
+  await expect(page.getByText(/Tego nagrania już nie ma/)).toBeVisible();
+  await expect(page.getByRole("button", { name:"Odsłuchaj całe swoje nagranie" })).toHaveCount(0);
+});
+
+test("w Safari rozpoznawanie na żywo nie startuje, bo wyciszyłoby nagranie", async ({ page }) => {
+  await page.addInitScript(asSafari);
+  await page.addInitScript(() => {
+    class Stub { start() { Object.assign(window, { recogniserStarted: true }); } stop() { /* nothing to stop */ } }
+    Object.assign(window, { SpeechRecognition: Stub, webkitSpeechRecognition: Stub });
+  });
+  await page.goto("/logowanie");
+  await page.getByLabel("Email", { exact:true }).fill(`czytanie-safari-${Date.now()}-${test.info().project.name}@example.test`);
+  await page.getByRole("button", { name:"Wejdź na konto testowe" }).click();
+  await goTo(page, "Materiały");
+  await page.getByLabel("Wybierz materiał", { exact:true }).setInputFiles({ name:"notes.txt", mimeType:"text/plain", buffer:Buffer.from("Learning English makes technical discussions easier.") });
+  await expect(page.getByText("Materiał jest gotowy. Możesz rozpocząć dyktando.")).toBeVisible({ timeout:30000 });
+  await goTo(page, "Czytanie");
+  await expect(page.getByText(/wycisza w niej mikrofon/)).toBeVisible();
+  await expect(page.getByLabel("Podświetlaj słowa na żywo")).toHaveCount(0);
+  await page.getByRole("combobox").first().selectOption({ label:"notes.txt" });
+  await page.getByRole("button", { name:"Przygotuj tekst" }).click();
+  await page.getByRole("button", { name:"Zacznij czytać" }).click();
+  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name:/Zakończ czytanie/ }).click();
+  await expect(page.getByRole("button", { name:"Odsłuchaj całe swoje nagranie" })).toBeVisible({ timeout:30000 });
+  expect(await page.evaluate(() => "recogniserStarted" in window)).toBe(false);
 });
