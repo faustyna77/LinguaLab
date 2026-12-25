@@ -39,3 +39,23 @@ def test_unreadable_audio_is_reported_as_unavailable():
 def test_words_are_located_in_order_so_they_can_be_replayed():
     times = [(start, end) for _, start, end in p.score_words(frames("SH IY TH AO T".split()), ["she", "thought"], "us")]
     assert times[0][0] < times[0][1] <= times[1][1] and times[0][0] < times[1][0] < times[1][1]
+
+
+def followed(phones, expected):
+    return [(i, bad) for i, bad, _, _ in p.follow(np.vstack([frames(phones.split()), frames([]), frames([]), frames([]), frames([]), frames([])]), expected, "us")]
+
+
+def test_following_stops_at_the_last_word_read_and_flags_wrong_sounds():
+    text = ["she", "thought", "about", "coffee"]
+    assert followed("SH IY TH AO T", text) == [(0, False), (1, False)]
+    assert followed("SH IY T AO P AH B AW T", text) == [(0, False), (1, True), (2, False)]
+
+
+def test_following_notices_skipped_words_and_an_unfinished_word():
+    text = ["she", "thought", "coffee", "makes", "people", "happy"]
+    assert [i for i, _ in followed("SH IY K AA F IY M EY K S", text)] == [0, 2, 3]
+    assert [i for i, _ in followed("SH IY TH AO", text)] == [0]
+
+
+def test_silence_reads_nothing():
+    assert p.follow(frames([]), ["she", "thought"], "us") == []

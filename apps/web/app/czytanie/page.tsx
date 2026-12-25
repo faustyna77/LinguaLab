@@ -5,7 +5,7 @@ import { request, apiBase, useRemote, type Material } from "@/lib/api";
 import { accessToken } from "@/lib/auth";
 import { blobToWav, sliceWav } from "@/lib/wav";
 import { liveMarks, type LiveMark } from "@/lib/live-align";
-import { listenLive } from "@/lib/live-listen";
+import { listenLive, type Heard } from "@/lib/live-listen";
 import { PageHeading, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -76,6 +76,12 @@ export default function ReadingPage() {
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const ready = materials.data?.filter(m => m.status === "ready") || [];
 
+  // The first use after a break has to load the sound model on the server, so ask for it while the student looks at the text.
+  const readingId = reading?.id;
+  useEffect(() => {
+    if (readingId && liveOn && liveSource === "server") void request<void>(`/v1/readings/${readingId}/listen`).catch(() => undefined);
+  }, [readingId, liveOn, liveSource]);
+
   function chooseLive(value: boolean) {
     setLiveOn(value);
     try { localStorage.setItem(prefsKey, JSON.stringify({ live: value })); } catch { /* preferences are optional */ }
@@ -86,11 +92,11 @@ export default function ReadingPage() {
     if (!liveOn || (!Recognizer && !context)) { setLive(undefined); return; }
     const tokens = current.sentences.flatMap(sentence => sentence.tokens.map(token => token.text));
     if (!Recognizer) {
-      liveTokens.current = tokens; liveHeard.current = ""; setLive(liveMarks(tokens, "", false));
+      setLive(liveMarks(tokens, "", false));
       try {
-        listener.current = listenLive(stream, context!,
-          async wav => (await request<{ text: string }>(`/v1/readings/${current.id}/listen`, { method: "POST", body: wav, headers: { "Content-Type": "audio/wav" } })).text,
-          text => { liveHeard.current = text; setLive(liveMarks(tokens, text, false)); },
+        listener.current = listenLive(stream, context!, tokens.length,
+          async (wav, from) => (await request<{ words: Heard[] }>(`/v1/readings/${current.id}/listen`, { method: "POST", body: wav, headers: { "Content-Type": "audio/wav", "X-First-Word": String(from) } })).words,
+          marks => setLive(marks),
           () => { stopListener(); setLive(undefined); setNotice("Podświetlanie na żywo jest chwilowo niedostępne. Czytaj dalej, dokładny wynik pokażemy na końcu."); });
       } catch { void context!.close(); setLive(undefined); }
       return;
@@ -291,7 +297,7 @@ export default function ReadingPage() {
         <Button type="submit" disabled={busy || recording || checking || !document} className="full-width">{busy ? "Przygotowujemy…" : reading ? "Nowy tekst" : "Przygotuj tekst"}<ArrowRight size={16}/></Button></form>
       {liveSource && <div className="live-toggle"><label className="live-check"><input type="checkbox" checked={liveOn} disabled={recording || checking} onChange={e => chooseLive(e.target.checked)}/>Podświetlaj słowa na żywo</label>
         <small>{liveSource === "browser" ? "Używa rozpoznawania mowy przeglądarki, więc dźwięk jest wtedy wysyłany do jej dostawcy (np. Google w Chrome). Podświetlenie na żywo pokazuje rozpoznane słowa. Wynik pojawi się po nagraniu."
-          : "W trakcie czytania wysyłamy krótkie fragmenty nagrania do rozpoznania i ich nie zapisujemy. Słowa podświetlają się z małym opóźnieniem. Wynik pojawi się po nagraniu."}</small></div>}
+          : "W trakcie czytania wysyłamy krótkie fragmenty nagrania na nasz serwer i ich nie zapisujemy. Kolory na żywo są wstępne, dokładny wynik pojawi się po nagraniu."}</small></div>}
       {ready.length === 0 && <p className="muted reading-empty">Najpierw dodaj i przetwórz materiał w zakładce Materiały.</p>}
       <div className="tip"><Mic size={20}/><p>Czytaj wyraźnie, w swoim tempie. Po nagraniu sprawdzamy brzmienie każdego słowa: czerwone warto powtórzyć. Ocena jest automatyczna i czasem się myli.</p></div></Card>
       <Card className="practice-card reading-card">

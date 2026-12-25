@@ -212,7 +212,7 @@ def test_attempt_uses_the_acoustic_check_and_falls_back_when_it_fails(client, mo
     assert result["attempt"]["assessment"] == "transcript" and result["attempt"]["accuracy"] == 100
 
 
-def test_live_listening_returns_text_and_stores_only_a_counter(client, monkeypatch):
+def test_live_listening_returns_words_and_stores_only_a_counter(client, monkeypatch):
     auth = headers(client)
     reading = start(client, auth)
     url = f"/v1/readings/{reading['id']}/listen"
@@ -221,7 +221,8 @@ def test_live_listening_returns_text_and_stores_only_a_counter(client, monkeypat
     from lingualab.config import settings
     settings.cache_clear()
     response = client.post(url, headers=sound, content=wav("learning  english"))
-    assert response.status_code == 200 and response.json() == {"text": "learning english"}
+    assert response.status_code == 200 and [(w["i"], w["status"]) for w in response.json()["words"]] == [(0, "ok"), (1, "ok")]
+    assert client.get(url, headers=auth).status_code == 204
     assert client.post(url, headers=sound, content=wav("x") + b"\x00" * 300 * 1024).status_code == 413
     assert client.post(url, headers=auth, json={}).status_code == 415
     other = headers(client, "other@example.test")
@@ -229,3 +230,34 @@ def test_live_listening_returns_text_and_stores_only_a_counter(client, monkeypat
     assert client.post(url, headers=sound, content=wav("makes")).status_code == 200
     assert client.post(url, headers=sound, content=wav("makes")).status_code == 429
     assert client.get(f"/v1/readings/{reading['id']}", headers=auth).json()["attempt_count"] == 0
+
+
+def test_live_words_map_back_to_tokens(monkeypatch):
+    monkeypatch.setattr(reading_module, "uses_sounds", lambda: True)
+    tokens = "Skip a well-known fact — it works".split()
+    asked = []
+    def track(audio, spoken, accent):
+        asked.append(spoken)
+        return [(0, False, .1, .2), (1, False, .3, .4), (2, True, .4, .6), (3, False, .6, .8), (4, False, .9, 1.0)]
+    monkeypatch.setattr(reading_module.pronunciation, "track", track)
+    found = reading_module.heard_words(tokens, 1, b"", "gb")
+    assert asked == [["a", "well", "known", "fact", "it", "works"]]
+    assert [(w["i"], w["status"]) for w in found] == [(1, "ok"), (2, "mispronounced"), (3, "ok"), (4, "ok"), (5, "ok")]
+    assert (found[1]["start"], found[1]["end"]) == (.3, .6)
+
+
+def test_reading_is_checked_by_sound_when_speech_recognition_is_down(client, monkeypatch):
+    auth = headers(client)
+    reading = start(client, auth)
+    def fail(*args, **kwargs):
+        raise ProviderUnavailable("limit")
+    monkeypatch.setattr(AI, "transcribe", fail)
+    monkeypatch.setattr(reading_module, "uses_sounds", lambda: True)
+    monkeypatch.setattr(reading_module.pronunciation, "track", lambda audio, spoken, accent: [(0, False, .1, .4), (1, True, .4, .9), (3, None, 1.2, 1.5)])
+    result = read(client, auth, reading, "")
+    assert result.status_code == 201, result.text
+    assert [status for _, status in statuses(result.json())][:5] == ["ok", "mispronounced", "missed", "unrated", "missed"]
+    assert result.json()["attempt"]["assessment"] == "pronunciation"
+    assert result.json()["sentences"][0]["tokens"][1]["start"] == .4
+    monkeypatch.setattr(reading_module.pronunciation, "track", lambda *args: [])
+    assert read(client, auth, reading, "").status_code == 422

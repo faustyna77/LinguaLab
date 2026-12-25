@@ -1,4 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": { "main.py": { "maxDuration": 300 } }
+  "regions": [
+    "fra1"
+  ],
+  "functions": {
+    "main.py": {
+      "maxDuration": 300
+    }
+  }
 }

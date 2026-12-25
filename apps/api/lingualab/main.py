@@ -28,7 +28,7 @@ app = FastAPI(title="LinguaLab AI", version="0.1.0")
 # Settings are validated when serving requests; importing OpenAPI never needs secrets.
 app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(","),
     allow_credentials=False, allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Authorization", "Content-Type"])
+    allow_headers=["Authorization", "Content-Type", "X-First-Word"])
 
 
 @app.middleware("http")

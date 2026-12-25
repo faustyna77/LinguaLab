@@ -193,6 +193,64 @@ def score_words(logp: np.ndarray, spoken: list[str], accent: str) -> list[tuple[
     return result
 
 
+SKIP = 6.0  # cost (log-probability) of jumping over one word of the text
+SETTLED = 0.25  # seconds of sound needed after a word before it is judged live
+
+
+def follow(logp: np.ndarray, expected: list[str], accent: str) -> list[tuple[int, bool | None, float, float]]:
+    """How far into `expected` a piece of reading got: (word index, needs practice, start, end) for every finished word.
+
+    Unlike `viterbi`, the piece may begin and end at any word, and words may be skipped."""
+    phones, owner = [], []
+    for i, word in enumerate(expected):
+        sounds = next(iter(variants(word, accent)), None) or filler(word)
+        phones += sounds
+        owner += [i] * len(sounds)
+    if not phones or len(logp) < 2:
+        return []
+    labels, skip = _states(phones)
+    owners = np.array(owner)
+    begins = np.flatnonzero(np.r_[True, owners[1:] != owners[:-1]]) * 2  # the silence before each word
+    toll = SKIP * np.arange(len(begins))
+    columns = np.arange(len(labels))
+    back = np.zeros((len(logp), len(labels)), np.int32)
+    score = np.full(len(labels), LOW)
+    score[begins] = logp[0, BLANK] - toll
+    score[begins + 1] = logp[0, labels[begins + 1]] - toll
+    for t in range(1, len(logp)):
+        moves = np.stack([score, np.r_[LOW, score[:-1]], np.where(skip, np.r_[LOW, LOW, score[:-2]], LOW)])
+        step = moves.argmax(0)
+        score, origin = moves[step, columns], columns - step
+        reach = score[begins] + toll
+        best = np.maximum.accumulate(reach)
+        source = np.maximum.accumulate(np.where(reach == best, np.arange(len(begins)), 0))
+        jump = best - toll > score[begins]
+        score[begins] = best - toll
+        origin[begins] = np.where(jump, origin[begins[source]], origin[begins])
+        back[t] = origin
+        score = score + logp[t, labels]
+    state = int(score.argmax())
+    spans: dict[int, tuple[int, int]] = {}
+    for t in range(len(logp) - 1, -1, -1):
+        if state % 2:
+            spans[state // 2] = (t, spans.get(state // 2, (t, t))[1])
+        state = int(back[t, state])
+    finished = [i for i in range(len(expected)) if (own := np.flatnonzero(owners == i)).size and all(int(k) in spans for k in own)
+        and (len(logp) - spans[int(own[-1])][1]) * HOP / RATE > SETTLED]
+    if not finished:
+        return []
+    result = []
+    for i in finished:
+        own = np.flatnonzero(owners == i)
+        first, last = int(own[0]), int(own[-1])
+        before, after = spans.get(first - 1), spans.get(last + 1)
+        start = max(spans[first][0] - 6, (before[1] + spans[first][0] + 1) // 2 if before else 0)
+        end = min(spans[last][1] + 7, (spans[last][1] + after[0] + 1) // 2 if after else len(logp))
+        scores = [float(f @ WEIGHTS) for f in (features(logp[start:end], option) for option in variants(expected[i], accent)) if f is not None]
+        result.append((i, min(scores) > THRESHOLD if scores else None, start * HOP / RATE, end * HOP / RATE))
+    return result
+
+
 def samples_of(audio: bytes) -> np.ndarray:
     try:
         with wave.open(io.BytesIO(audio), "rb") as wav:
@@ -271,3 +329,17 @@ def assess(audio: bytes, spoken: list[str], accent: str) -> list[Sound]:
         log.warning("Pronunciation check failed: %s", type(exc).__name__)
         raise Unavailable("acoustic model failed") from exc
     return [Sound(None if score is None else score > THRESHOLD, start, end) for score, start, end in scores]
+
+
+def track(audio: bytes, expected: list[str], accent: str) -> list[tuple[int, bool | None, float, float]]:
+    """`follow` for a few seconds of recording."""
+    try:
+        samples = samples_of(audio)
+        if np.abs(samples).max() < 0.01:
+            return []
+        return follow(posteriors(samples), expected, accent)
+    except Unavailable:
+        raise
+    except Exception as exc:
+        log.warning("Live tracking failed: %s", type(exc).__name__)
+        raise Unavailable("acoustic model failed") from exc

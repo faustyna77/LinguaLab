@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     pronunciation_check: bool = True
     max_daily_readings: int = 60
     max_daily_reading_attempts: int = 150
-    max_daily_live_requests: int = 1000
+    max_daily_live_requests: int = 3000
     max_live_audio_bytes: int = 300 * 1024  # about 9 s
 
     def provider(self, task: str) -> str:

@@ -5,13 +5,14 @@ import re
 from difflib import SequenceMatcher
 from datetime import timedelta
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select, func, delete
 from sqlalchemy.orm import Session
 from .ai import ai
 from . import pronunciation
 from .auth import identity
+from .cloudflare_ai import ProviderUnavailable
 from .common import owned, quota_lock, read_limited, check_wav
 from .config import settings
 from .database import session
@@ -53,16 +54,17 @@ def align(expected: list[str], heard: list[str]) -> list[dict]:
     return result
 
 
-def check(text: str, transcript: str, sounds: list[pronunciation.Sound] | None = None) -> dict:
+def check(text: str, transcript: str, sounds: list[pronunciation.Sound] | None = None, outcome: list[dict] | None = None) -> dict:
     """Marks every token right or wrong by aligning what the student said with the passage.
 
-    `sounds` holds the acoustic verdict per transcript word with its place in the recording."""
+    `sounds` holds the acoustic verdict per transcript word with its place in the recording.
+    `outcome` replaces the alignment when it is already known which passage words were read."""
     tokens = [token for sentence in sentences_of(text) for token in sentence]
     spans = [words(token) for token in tokens]
     flat = [word for span in spans for word in span]
     if not flat:
         raise ValueError("Tekst nie zawiera słów")
-    outcome = align(flat, words(transcript))
+    outcome = outcome or align(flat, words(transcript))
     marks = []
     cursor = 0
     for span in spans:
@@ -195,11 +197,31 @@ async def live_piece(request: Request):
     return check_wav(await read_limited(request, settings().max_live_audio_bytes, "Fragment nagrania jest zbyt długi."))
 
 
-@router.post("/{reading_id}/listen")
-def listen(reading_id: str, audio: bytes = Depends(live_piece), user: str = Depends(identity), db: Session = Depends(session)):
-    """The words in a few seconds of sound, for highlighting while the student is still reading. Nothing but a counter is stored."""
-    quota_lock(db, user)
+def uses_sounds() -> bool:
+    return settings().pronunciation_check and settings().provider("stt") != "mock"
+
+
+@router.get("/{reading_id}/listen", status_code=204)
+def prepare_listening(reading_id: str, user: str = Depends(identity), db: Session = Depends(session)):
+    """Loads the sound model ahead of the reading, so the first words are highlighted without a delay."""
     owned(db, ReadingPassage, reading_id, user)
+    db.rollback()  # gives the connection back during the download
+    if uses_sounds():
+        try:
+            pronunciation.session()
+        except Exception as exc:
+            log.warning("Sound model could not be prepared: %s", type(exc).__name__)
+    return Response(status_code=204)
+
+
+@router.post("/{reading_id}/listen")
+def listen(reading_id: str, first: int = Header(0, ge=0, alias="X-First-Word"), audio: bytes = Depends(live_piece),
+        user: str = Depends(identity), db: Session = Depends(session)):
+    """Which words, from number `first` on, were read in a few seconds of sound. Nothing but a daily counter is stored."""
+    quota_lock(db, user)
+    passage = owned(db, ReadingPassage, reading_id, user)
+    tokens = [token for sentence in sentences_of(passage.text) for token in sentence]
+    accent = passage.accent
     today = db.get(LiveListening, (user, now().date()))
     if today is None:
         today = LiveListening(owner_id=user, day=now().date(), requests=0)
@@ -208,7 +230,37 @@ def listen(reading_id: str, audio: bytes = Depends(live_piece), user: str = Depe
         raise HTTPException(429, "Osiągnięto dzienny limit podświetlania na żywo.")
     today.requests += 1
     db.commit()  # releases the lock and the connection before the slow part
-    return {"text": " ".join(ai().transcribe(audio).split())[:1000]}
+    return {"words": heard_words(tokens, first, audio, accent)}
+
+
+def heard_words(tokens: list[str], first: int, audio: bytes, accent: str) -> list[dict]:
+    # A token may hold several words ("well-known") or none ("—"); 40 words are more than eight seconds of speech.
+    owner, spoken = [], []
+    for i, token in enumerate(tokens[first:first + 40], first):
+        for word in words(token):
+            owner.append(i)
+            spoken.append(word)
+    if uses_sounds():
+        try:
+            found = pronunciation.track(audio, spoken, accent)
+        except pronunciation.Unavailable as exc:
+            raise HTTPException(503, "Podświetlanie na żywo jest chwilowo niedostępne.") from exc
+    else:
+        transcript = words(ai().transcribe(audio))
+        found = [(i, False, None, None) for i, part in enumerate(align(spoken, transcript)) if part["type"] == "equal"]
+    result: dict[int, dict] = {}
+    for at, practice, start, end in found:
+        i = owner[at]
+        entry = result.setdefault(i, {"i": i, "status": "ok", "start": start, "end": end})
+        entry["end"] = end
+        if practice:
+            entry["status"] = "mispronounced"
+    whole = {i for i in result if owner.count(i) == sum(owner[at] == i for at, *_ in found)}
+    words_read = [entry for i, entry in result.items() if i in whole]
+    # Dashes between read words count as read.
+    last = max(whole, default=-1)
+    words_read += [{"i": i, "status": "ok", "start": None, "end": None} for i in range(first, last) if not words(tokens[i])]
+    return sorted(words_read, key=lambda entry: entry["i"])
 
 
 @router.post("/{reading_id}/attempts", status_code=201)
@@ -219,17 +271,45 @@ def attempt(reading_id: str, audio: bytes = Depends(recording), user: str = Depe
         ReadingAttempt.created_at >= now() - timedelta(days=1)))
     if today >= settings().max_daily_reading_attempts:
         raise HTTPException(429, "Osiągnięto dzienny limit sprawdzeń czytania.")
-    transcript = " ".join(ai().transcribe(audio).split())[:3000]
+    try:
+        transcript = " ".join(ai().transcribe(audio).split())[:3000]
+    except ProviderUnavailable:
+        if not uses_sounds():
+            raise
+        log.warning("Speech recognition unavailable, reading checked by the sound model alone")
+        result, transcript = check_by_sound(passage, audio)
+        return save_attempt(db, user, passage, filename, transcript, result)
     if not words(transcript):
         raise HTTPException(422, "Nie usłyszeliśmy czytania. Mów bliżej mikrofonu i spróbuj ponownie.")
     # The recogniser forgives bad pronunciation, so the sounds of the recognised words are checked separately.
     sounds = None
-    if settings().pronunciation_check and settings().provider("stt") != "mock":
+    if uses_sounds():
         try:
             sounds = pronunciation.assess(audio, words(transcript), passage.accent)
         except pronunciation.Unavailable as exc:
             log.warning("Reading scored from transcript only: %s", exc)
     result = {**check(passage.text, transcript, sounds), "assessment": "pronunciation" if sounds else "transcript"}
+    return save_attempt(db, user, passage, filename, transcript, result)
+
+
+def check_by_sound(passage: ReadingPassage, audio: bytes) -> tuple[dict, str]:
+    """Checks a whole reading without speech recognition, by following the known text in the recording."""
+    flat = words(passage.text)
+    try:
+        found = {i: pronunciation.Sound(practice, round(start, 2), round(end, 2))
+            for i, practice, start, end in pronunciation.track(audio, flat, passage.accent)}
+    except pronunciation.Unavailable as exc:
+        raise HTTPException(503, "Sprawdzanie czytania jest chwilowo niedostępne. Spróbuj później.") from exc
+    read = sorted(found)
+    if not read:
+        raise HTTPException(422, "Nie usłyszeliśmy czytania. Mów bliżej mikrofonu i spróbuj ponownie.")
+    outcome = [{"type": "equal", "actual": word, "at": read.index(i)} if i in found else {"type": "deletion", "actual": ""}
+        for i, word in enumerate(flat)]
+    transcript = " ".join(flat[i] for i in read)
+    return {**check(passage.text, transcript, [found[i] for i in read], outcome), "assessment": "pronunciation"}, transcript
+
+
+def save_attempt(db: Session, user: str, passage: ReadingPassage, filename: str | None, transcript: str, result: dict) -> dict:
     row = ReadingAttempt(passage_id=passage.id, owner_id=user, transcript=transcript, result=result,
         accuracy=round(result["correct"] / max(1, result["total"]) * 100, 1))
     db.add(row)

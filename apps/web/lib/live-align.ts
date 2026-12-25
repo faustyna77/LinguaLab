@@ -1,6 +1,6 @@
 // Live reading feedback: aligns what the browser's speech recogniser has heard so far with the passage.
 // Dependency-free so it can be unit-tested directly.
-export type LiveMark = { status: "idle" | "ok" | "wrong" | "missed" | "skip"; heard: string };
+export type LiveMark = { status: "idle" | "ok" | "wrong" | "missed" | "mispronounced" | "skip"; heard: string };
 
 export const wordsOf = (value: string): string[] =>
   value.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
