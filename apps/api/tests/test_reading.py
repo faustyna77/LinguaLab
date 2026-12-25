@@ -210,3 +210,22 @@ def test_attempt_uses_the_acoustic_check_and_falls_back_when_it_fails(client, mo
     monkeypatch.setattr(reading_module.pronunciation, "assess", fail)
     result = read(client, auth, reading, PASSAGE).json()
     assert result["attempt"]["assessment"] == "transcript" and result["attempt"]["accuracy"] == 100
+
+
+def test_live_listening_returns_text_and_stores_only_a_counter(client, monkeypatch):
+    auth = headers(client)
+    reading = start(client, auth)
+    url = f"/v1/readings/{reading['id']}/listen"
+    sound = {**auth, "Content-Type": "audio/wav"}
+    monkeypatch.setenv("MAX_DAILY_LIVE_REQUESTS", "2")
+    from lingualab.config import settings
+    settings.cache_clear()
+    response = client.post(url, headers=sound, content=wav("learning  english"))
+    assert response.status_code == 200 and response.json() == {"text": "learning english"}
+    assert client.post(url, headers=sound, content=wav("x") + b"\x00" * 300 * 1024).status_code == 413
+    assert client.post(url, headers=auth, json={}).status_code == 415
+    other = headers(client, "other@example.test")
+    assert client.post(url, headers={**other, "Content-Type": "audio/wav"}, content=wav("x")).status_code == 404
+    assert client.post(url, headers=sound, content=wav("makes")).status_code == 200
+    assert client.post(url, headers=sound, content=wav("makes")).status_code == 429
+    assert client.get(f"/v1/readings/{reading['id']}", headers=auth).json()["attempt_count"] == 0

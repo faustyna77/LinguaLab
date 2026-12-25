@@ -15,7 +15,7 @@ from .auth import identity
 from .common import owned, quota_lock, read_limited, check_wav
 from .config import settings
 from .database import session
-from .models import Chunk, Document, ReadingAttempt, ReadingPassage, now
+from .models import Chunk, Document, LiveListening, ReadingAttempt, ReadingPassage, now
 from .scoring import words
 
 log = logging.getLogger("lingualab")
@@ -186,6 +186,29 @@ async def recording(request: Request):
     if kind not in ("audio/wav", "audio/x-wav", "audio/wave"):
         raise HTTPException(415, "Nieobsługiwany format nagrania.")
     return check_wav(await read_limited(request, settings().max_turn_audio_bytes, "Nagranie jest zbyt długie. Czytaj krótszy fragment."))
+
+
+async def live_piece(request: Request):
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if kind not in ("audio/wav", "audio/x-wav", "audio/wave"):
+        raise HTTPException(415, "Nieobsługiwany format nagrania.")
+    return check_wav(await read_limited(request, settings().max_live_audio_bytes, "Fragment nagrania jest zbyt długi."))
+
+
+@router.post("/{reading_id}/listen")
+def listen(reading_id: str, audio: bytes = Depends(live_piece), user: str = Depends(identity), db: Session = Depends(session)):
+    """The words in a few seconds of sound, for highlighting while the student is still reading. Nothing but a counter is stored."""
+    quota_lock(db, user)
+    owned(db, ReadingPassage, reading_id, user)
+    today = db.get(LiveListening, (user, now().date()))
+    if today is None:
+        today = LiveListening(owner_id=user, day=now().date(), requests=0)
+        db.add(today)
+    if today.requests >= settings().max_daily_live_requests:
+        raise HTTPException(429, "Osiągnięto dzienny limit podświetlania na żywo.")
+    today.requests += 1
+    db.commit()  # releases the lock and the connection before the slow part
+    return {"text": " ".join(ai().transcribe(audio).split())[:1000]}
 
 
 @router.post("/{reading_id}/attempts", status_code=201)

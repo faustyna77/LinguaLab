@@ -5,6 +5,7 @@ import { request, apiBase, useRemote, type Material } from "@/lib/api";
 import { accessToken } from "@/lib/auth";
 import { blobToWav, sliceWav } from "@/lib/wav";
 import { liveMarks, type LiveMark } from "@/lib/live-align";
+import { listenLive } from "@/lib/live-listen";
 import { PageHeading, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,6 +23,7 @@ const prefsKey = "lingualab-reading-prefs";
 type Recognition = { lang: string; continuous: boolean; interimResults: boolean; start(): void; stop(): void;
   onresult: ((event: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null; onend: (() => void) | null; onerror: ((event: { error: string }) => void) | null };
 // Safari (and every iOS browser) mutes the recording as soon as its speech recogniser starts, so only the first words would be saved.
+// There, and where no recogniser exists, short pieces of the recording go to our API instead (lib/live-listen).
 const recogniserMutesRecording = () => /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
 function recognitionClass(): (new () => Recognition) | undefined {
   if (typeof window === "undefined" || recogniserMutesRecording()) return undefined;
@@ -51,9 +53,8 @@ export default function ReadingPage() {
   const [loadingAudio, setLoadingAudio] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const liveSupported = useSyncExternalStore(() => () => {}, () => !!recognitionClass(), () => false);
-  const liveBlocked = useSyncExternalStore(() => () => {}, recogniserMutesRecording, () => false);
-  // Only read after hydration: the checkbox renders solely when `liveSupported`, which is false on the server.
+  const liveSource = useSyncExternalStore(() => () => {}, () => recognitionClass() ? "browser" : "server", () => "");
+  // Only read after hydration: the checkbox renders solely when `liveSource`, which is empty on the server.
   const [own, setOwn] = useState<{ attempt: string; wav: Blob }>();
   const [picked, setPicked] = useState<number>();
   const playback = useRef(0);
@@ -63,6 +64,7 @@ export default function ReadingPage() {
   const [live, setLive] = useState<LiveMark[]>();
   const recognition = useRef<Recognition | undefined>(undefined);
   const listening = useRef(false);
+  const listener = useRef<{ stop(): void } | undefined>(undefined);
   const liveTokens = useRef<string[]>([]);
   const liveHeard = useRef("");
   const player = useRef<HTMLAudioElement>(null);
@@ -79,10 +81,20 @@ export default function ReadingPage() {
     try { localStorage.setItem(prefsKey, JSON.stringify({ live: value })); } catch { /* preferences are optional */ }
   }
 
-  function startLive(current: Reading) {
+  function startLive(current: Reading, stream: MediaStream, context?: AudioContext) {
     const Recognizer = recognitionClass();
-    if (!liveOn || !Recognizer) { setLive(undefined); return; }
+    if (!liveOn || (!Recognizer && !context)) { setLive(undefined); return; }
     const tokens = current.sentences.flatMap(sentence => sentence.tokens.map(token => token.text));
+    if (!Recognizer) {
+      liveTokens.current = tokens; liveHeard.current = ""; setLive(liveMarks(tokens, "", false));
+      try {
+        listener.current = listenLive(stream, context!,
+          async wav => (await request<{ text: string }>(`/v1/readings/${current.id}/listen`, { method: "POST", body: wav, headers: { "Content-Type": "audio/wav" } })).text,
+          text => { liveHeard.current = text; setLive(liveMarks(tokens, text, false)); },
+          () => { stopListener(); setLive(undefined); setNotice("Podświetlanie na żywo jest chwilowo niedostępne. Czytaj dalej, dokładny wynik pokażemy na końcu."); });
+      } catch { void context!.close(); setLive(undefined); }
+      return;
+    }
     const recognizer = new Recognizer();
     recognizer.lang = current.accent === "gb" ? "en-GB" : "en-US";
     recognizer.continuous = true; recognizer.interimResults = true;
@@ -104,7 +116,9 @@ export default function ReadingPage() {
     listening.current = true; recognition.current = recognizer; setLive(liveMarks(tokens, "", false));
     try { recognizer.start(); } catch { listening.current = false; recognition.current = undefined; setLive(undefined); }
   }
+  function stopListener() { listener.current?.stop(); listener.current = undefined; }
   function stopLive() {
+    if (listener.current) { stopListener(); return; } // the words heard so far stay marked until the accurate check arrives
     const active = recognition.current;
     listening.current = false; recognition.current = undefined;
     if (!active) return;
@@ -116,7 +130,7 @@ export default function ReadingPage() {
   function forgetAudio() { cache.current.forEach(url => URL.revokeObjectURL(url)); cache.current.clear(); }
   useEffect(() => () => {
     discard.current = true; clearInterval(timer.current); clearTimeout(hover.current);
-    listening.current = false; try { recognition.current?.stop(); } catch { /* not started */ }
+    stopListener(); listening.current = false; try { recognition.current?.stop(); } catch { /* not started */ }
     if (recorder.current?.state === "recording") recorder.current.stop();
     forgetAudio();
   }, []);
@@ -214,9 +228,11 @@ export default function ReadingPage() {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setNotice("Ta przeglądarka nie obsługuje nagrywania. Spróbuj w nowszej wersji Chrome, Edge, Firefox lub Safari."); return;
     }
+    // Safari only lets sound processing start from the click itself, so the context is created before asking for the microphone.
+    const context = liveOn && !recognitionClass() ? new AudioContext() : undefined;
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch { setNotice("Brak zgody na mikrofon. Zezwól na niego w przeglądarce, aby czytać na głos."); return; }
+    catch { void context?.close(); setNotice("Brak zgody na mikrofon. Zezwól na niego w przeglądarce, aby czytać na głos."); return; }
     playback.current++; player.current?.pause(); clearTimeout(hover.current); setPicked(undefined);
     discard.current = false; chunks.current = [];
     const media = new MediaRecorder(stream);
@@ -230,7 +246,7 @@ export default function ReadingPage() {
       if (media.state === "recording") setNotice("Przeglądarka wyciszyła mikrofon, więc dalsza część może się nie nagrać. Zakończ i przeczytaj tekst ponownie.");
     }; });
     recorder.current = media; media.start(); setRecording(true); setSeconds(0);
-    if (reading) startLive(reading);
+    if (reading) startLive(reading, stream, context); else void context?.close();
     let elapsed = 0;
     timer.current = setInterval(() => {
       elapsed += 1; setSeconds(elapsed);
@@ -273,9 +289,9 @@ export default function ReadingPage() {
         <label>Poziom angielskiego<select value={level} onChange={e => setLevel(e.target.value)} disabled={busy || recording || checking}>{["A1","A2","B1","B2","C1","C2"].map(l => <option key={l}>{l}</option>)}</select></label>
         <label>Odmiana angielskiego<select value={accent} onChange={e => setAccent(e.target.value)} disabled={busy || recording || checking}><option value="gb">Brytyjski</option><option value="us">Amerykański</option></select></label>
         <Button type="submit" disabled={busy || recording || checking || !document} className="full-width">{busy ? "Przygotowujemy…" : reading ? "Nowy tekst" : "Przygotuj tekst"}<ArrowRight size={16}/></Button></form>
-      {liveSupported && <div className="live-toggle"><label className="live-check"><input type="checkbox" checked={liveOn} disabled={recording || checking} onChange={e => chooseLive(e.target.checked)}/>Podświetlaj słowa na żywo</label>
-        <small>Używa rozpoznawania mowy przeglądarki, więc dźwięk jest wtedy wysyłany do jej dostawcy (np. Google w Chrome). Podświetlenie na żywo pokazuje rozpoznane słowa. Wynik pojawi się po nagraniu.</small></div>}
-      {liveBlocked && <p className="muted live-toggle"><small>W tej przeglądarce słowa podświetlą się dopiero po nagraniu, bo podświetlanie na żywo wycisza w niej mikrofon. Na żywo działa w Chrome i Edge na komputerze oraz na Androidzie.</small></p>}
+      {liveSource && <div className="live-toggle"><label className="live-check"><input type="checkbox" checked={liveOn} disabled={recording || checking} onChange={e => chooseLive(e.target.checked)}/>Podświetlaj słowa na żywo</label>
+        <small>{liveSource === "browser" ? "Używa rozpoznawania mowy przeglądarki, więc dźwięk jest wtedy wysyłany do jej dostawcy (np. Google w Chrome). Podświetlenie na żywo pokazuje rozpoznane słowa. Wynik pojawi się po nagraniu."
+          : "W trakcie czytania wysyłamy krótkie fragmenty nagrania do rozpoznania i ich nie zapisujemy. Słowa podświetlają się z małym opóźnieniem. Wynik pojawi się po nagraniu."}</small></div>}
       {ready.length === 0 && <p className="muted reading-empty">Najpierw dodaj i przetwórz materiał w zakładce Materiały.</p>}
       <div className="tip"><Mic size={20}/><p>Czytaj wyraźnie, w swoim tempie. Po nagraniu sprawdzamy brzmienie każdego słowa: czerwone warto powtórzyć. Ocena jest automatyczna i czasem się myli.</p></div></Card>
       <Card className="practice-card reading-card">
